@@ -211,30 +211,39 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
 }}"""
 
     GEMINI_MODELS = [
-        "gemini-3.8-flash",
         "gemini-2.5-flash",
         "gemini-2.0-flash",
         "gemini-1.5-flash",
+        "gemini-2.5-pro",
+        "gemini-1.5-flash-8b",
+        "gemini-1.5-pro",
         "gemini-flash-latest"
     ]
 
-    import urllib.request
+    import urllib.request, time
     gemini_json = None
     last_err = ""
     used_model = ""
 
     for model_name in GEMINI_MODELS:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-            payload = json.dumps({"contents": [{"parts": [{"text": prompt_text}]}]}).encode("utf-8")
-            req_obj = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req_obj, timeout=15) as resp:
-                if resp.status == 200:
-                    gemini_json = json.loads(resp.read().decode("utf-8"))
-                    used_model = model_name
-                    break
-        except Exception as e:
-            last_err = str(e)
+        for attempt in range(2):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                payload = json.dumps({"contents": [{"parts": [{"text": prompt_text}]}]}).encode("utf-8")
+                req_obj = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req_obj, timeout=15) as resp:
+                    if resp.status == 200:
+                        gemini_json = json.loads(resp.read().decode("utf-8"))
+                        used_model = model_name
+                        break
+            except Exception as e:
+                last_err = str(e)
+                if ("503" in last_err or "429" in last_err or "high demand" in last_err or "quota" in last_err) and attempt == 0:
+                    time.sleep(0.6)
+                    continue
+                break
+        if gemini_json:
+            break
 
     if not gemini_json:
         return JSONResponse(status_code=500, content={"error": f"Lỗi Gemini API: {last_err}"})
@@ -393,30 +402,39 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
 }}"""
 
     GEMINI_MODELS = [
-        "gemini-3.8-flash",
         "gemini-2.5-flash",
         "gemini-2.0-flash",
         "gemini-1.5-flash",
+        "gemini-2.5-pro",
+        "gemini-1.5-flash-8b",
+        "gemini-1.5-pro",
         "gemini-flash-latest"
     ]
 
-    import urllib.request
+    import urllib.request, time
     gemini_json = None
     last_err = ""
     used_model = ""
 
     for model_name in GEMINI_MODELS:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-            payload = json.dumps({"contents": [{"parts": [{"text": coaching_prompt}]}]}).encode("utf-8")
-            req_obj = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req_obj, timeout=20) as resp:
-                if resp.status == 200:
-                    gemini_json = json.loads(resp.read().decode("utf-8"))
-                    used_model = model_name
-                    break
-        except Exception as e:
-            last_err = str(e)
+        for attempt in range(2):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                payload = json.dumps({"contents": [{"parts": [{"text": coaching_prompt}]}]}).encode("utf-8")
+                req_obj = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req_obj, timeout=20) as resp:
+                    if resp.status == 200:
+                        gemini_json = json.loads(resp.read().decode("utf-8"))
+                        used_model = model_name
+                        break
+            except Exception as e:
+                last_err = str(e)
+                if ("503" in last_err or "429" in last_err or "high demand" in last_err or "quota" in last_err) and attempt == 0:
+                    time.sleep(0.6)
+                    continue
+                break
+        if gemini_json:
+            break
 
     if not gemini_json:
         return JSONResponse(status_code=500, content={"error": f"Lỗi Gemini API: {last_err}"})
@@ -512,34 +530,43 @@ Kết thúc bằng câu: "Ý tưởng của bạn đã hoàn thiện và đượ
         })
 
     GEMINI_MODELS = [
-        "gemini-3.8-flash",
         "gemini-2.5-flash",
         "gemini-2.0-flash",
         "gemini-1.5-flash",
+        "gemini-2.5-pro",
+        "gemini-1.5-flash-8b",
+        "gemini-1.5-pro",
         "gemini-flash-latest"
     ]
 
-    import urllib.request
+    import urllib.request, time
     gemini_json = None
     last_err = ""
     used_model = ""
 
     for model_name in GEMINI_MODELS:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-            payload_data = {
-                "systemInstruction": {"parts": [{"text": system_instruction}]},
-                "contents": contents
-            }
-            payload = json.dumps(payload_data).encode("utf-8")
-            req_obj = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req_obj, timeout=20) as resp:
-                if resp.status == 200:
-                    gemini_json = json.loads(resp.read().decode("utf-8"))
-                    used_model = model_name
-                    break
-        except Exception as e:
-            last_err = str(e)
+        for attempt in range(2):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                payload_data = {
+                    "systemInstruction": {"parts": [{"text": system_instruction}]},
+                    "contents": contents
+                }
+                payload = json.dumps(payload_data).encode("utf-8")
+                req_obj = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req_obj, timeout=20) as resp:
+                    if resp.status == 200:
+                        gemini_json = json.loads(resp.read().decode("utf-8"))
+                        used_model = model_name
+                        break
+            except Exception as e:
+                last_err = str(e)
+                if ("503" in last_err or "429" in last_err or "high demand" in last_err or "quota" in last_err) and attempt == 0:
+                    time.sleep(0.6)
+                    continue
+                break
+        if gemini_json:
+            break
 
     if not gemini_json:
         return JSONResponse(status_code=500, content={"error": f"Lỗi Gemini API: {last_err}"})
