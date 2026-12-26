@@ -11,78 +11,133 @@ from datetime import datetime
 # Source files
 excel_file = '3. KAIZEN - BM.xlsx'
 json_raw_file = 'extracted_raw.json'
+# Primary tab 'Data' (gid=1248666712) includes structured columns + 'Ghi chú' with hashtags
+google_sheet_data_url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS3V5Gp8fEM7amTugmV5tXM6ROfKi2X_q-WABk9TJutPITpF0tJd1gBWQ-tKaCHnKpvBqEHymFWbdVT/pub?gid=1248666712&single=true&output=csv'
+# Fallback merged share tab
 google_sheet_csv_url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS3V5Gp8fEM7amTugmV5tXM6ROfKi2X_q-WABk9TJutPITpF0tJd1gBWQ-tKaCHnKpvBqEHymFWbdVT/pub?gid=693129581&single=true&output=csv'
 
-print("Starting Kaizen Database aggregation (Master Excel + Live Google Sheet)...")
+FORMULA_ERROR_TAGS = {'#error', '#ref', '#value', '#name', '#div', '#na', '#num', '#null'}
+
+def extract_hashtags(text):
+    """Extract clean, deduplicated hashtags from 'Ghi chú' text."""
+    if not text or (isinstance(text, float) and pd.isna(text)):
+        return ''
+    s = str(text)
+    raw_tags = re.findall(r'#[A-Za-z0-9_]+', s)
+    seen = set()
+    clean_tags = []
+    for tag in raw_tags:
+        low = tag.lower()
+        if low in FORMULA_ERROR_TAGS or len(tag) <= 2:
+            continue
+        if low not in seen:
+            seen.add(low)
+            clean_tags.append(tag)
+    return ' '.join(clean_tags)
+
+def parse_vnd(val):
+    """Parse Vietnamese/US formatted currency strings like '360,000.00' into float or None."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val) if val > 0 else None
+    s = str(val).strip()
+    if not s or s.lower() in ('nan', 'none', '*empty*'):
+        return None
+    # Strip currency text/spaces, keep digits, commas, dots
+    s = re.sub(r'[^\d.,]', '', s)
+    if not s:
+        return None
+    # Format like '360,000.00' (comma thousands, dot decimal)
+    if re.search(r'\.\d{1,2}$', s):
+        s = s.replace(',', '')
+    # Format like '360.000,00' (dot thousands, comma decimal)
+    elif re.search(r',\d{1,2}$', s):
+        s = s.replace('.', '').replace(',', '.')
+    else:
+        s = s.replace(',', '').replace('.', '')
+    try:
+        num = float(s)
+        return num if num > 0 else None
+    except ValueError:
+        return None
+
+def parse_year_from_date(date_str, default_year=2026):
+    if not date_str:
+        return default_year
+    m = re.search(r'(20\d{2})', str(date_str))
+    return int(m.group(1)) if m else default_year
+
+def clean_cell(val):
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ''
+    s = str(val).strip()
+    return '' if s.lower() in ('nan', 'none', '*empty*') else s
+
+print("Starting Kaizen Database aggregation (Master Excel + Live Google Sheet Data tab)...")
 
 records = []
 image_dir = 'excel_images'
 
 # -------------------------------------------------------------
-# 1. FETCH & PARSE LIVE GOOGLE SHEET (470+ NEW KAIZENS)
+# 1. FETCH & PARSE LIVE GOOGLE SHEET (TAB 'Data' WITH HASHTAGS)
 # -------------------------------------------------------------
-print(f"Fetching live Google Sheet data from URL...")
+print("Fetching live Google Sheet 'Data' tab from URL...")
 gs_records = []
 try:
-    req = urllib.request.Request(google_sheet_csv_url, headers={'User-Agent': 'Mozilla/5.0'})
-    with urllib.request.urlopen(req, timeout=15) as response:
+    req = urllib.request.Request(google_sheet_data_url, headers={'User-Agent': 'Mozilla/5.0'})
+    with urllib.request.urlopen(req, timeout=25) as response:
         csv_bytes = response.read()
 
-    df_gs = pd.read_csv(io.BytesIO(csv_bytes), header=None)
-    print(f"Downloaded Google Sheet: {len(df_gs)} raw rows.")
+    df_gs = pd.read_csv(io.BytesIO(csv_bytes))
+    print(f"Downloaded Google Sheet 'Data' tab: {len(df_gs)} raw rows, {len(df_gs.columns)} columns.")
 
-    for idx, row in df_gs.iterrows():
-        row_text = '\n'.join([str(val) for val in row.values if pd.notna(val) and str(val).strip()])
-        if '💡 Tên ý tưởng:' not in row_text and '💡 Mã ý tưởng:' not in row_text:
-            continue
+    if 'Mã ý tưởng' in df_gs.columns and 'Ý tưởng' in df_gs.columns:
+        for idx, row in df_gs.iterrows():
+            code = clean_cell(row.get('Mã ý tưởng'))
+            title = clean_cell(row.get('Ý tưởng'))
+            if not code or not title:
+                continue
 
-        title_m = re.search(r'💡 Tên ý tưởng:\s*(.*?)(?=\n💡|\n👤|\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        code_m = re.search(r'💡 Mã ý tưởng:\s*(.*?)(?=\n👤|\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        author_m = re.search(r'👤 Họ và tên tác giả:\s*(.*?)(?=\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        unit_m = re.search(r'🏢 Đơn vị:\s*(.*?)(?=\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        date_m = re.search(r'📅 Ngày gửi:\s*(.*?)(?=\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            author = clean_cell(row.get('Họ và tên')) or 'Google Sheet Trực Tuyến'
+            unit = clean_cell(row.get('Đơn vị')) or 'Hệ thống mới'
+            sent_date = clean_cell(row.get('Ngày gửi'))
+            year = parse_year_from_date(sent_date, 2026)
 
-        status_m = re.search(r'⚠️ Hiện trạng và vấn đề:\s*(.*?)(?=\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        solution_m = re.search(r'🛠️ Giải pháp:\s*(.*?)(?=\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        benefits_m = re.search(r'✨ Tính lợi ích:\s*(.*?)(?=\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        resources_m = re.search(r'💪 Nguồn lực thực hiện:\s*(.*?)(?=\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
-        expansion_m = re.search(r'🚀 Cơ hội nhân rộng phát triển:\s*(.*?)(?=\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            status_quo = clean_cell(row.get('Thực trạng'))
+            solution = clean_cell(row.get('Giải pháp'))
+            benefits = clean_cell(row.get('Lợi ích mang lại'))
+            resources = clean_cell(row.get('Nguồn lực sử dụng'))
+            calc_desc = clean_cell(row.get('Mô tả cách tính'))
+            expansion = clean_cell(row.get('Cơ hội nhân rộng phát triển'))
 
-        val_m = re.search(r'💰 Giá trị làm lợi:\s*([^\n\r]+)', row_text)
-        rw_m = re.search(r'🎁 Tiền thưởng:\s*([^\n\r]+)', row_text)
+            val_vnd = parse_vnd(row.get('Giá trị làm lợi (VND)'))
+            reward_vnd = parse_vnd(row.get('Tiền thưởng (VND)'))
+            reward_status = clean_cell(row.get('Tình trạng khen thưởng'))
+            if not reward_status and reward_vnd:
+                reward_status = 'Đã khen thưởng'
 
-        system_status_m = re.search(r'📊 Trạng thái \(hệ thống\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)', row_text, re.DOTALL)
-        tk_status_m = re.search(r'📊 Trạng thái triển khai \(TĐV\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)', row_text, re.DOTALL)
-        dt_status_m = re.search(r'📊 Trạng thái duy trì/mở rộng \(TĐV\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)', row_text, re.DOTALL)
+            status = clean_cell(row.get('Trạng thái')) or 'Đề nghị mới'
+            tk_status = clean_cell(row.get('Trạng thái triển khai'))
+            dt_status = clean_cell(row.get('Trạng thái duy trì/mở rộng'))
 
-        title = title_m.group(1).strip() if title_m else ''
-        code = code_m.group(1).strip() if code_m else f'GS-2026-{idx+1}'
-        author = author_m.group(1).strip() if author_m and author_m.group(1).strip() != '*empty*' else 'Google Sheet Trực Tuyến'
-        unit = unit_m.group(1).strip() if unit_m and unit_m.group(1).strip() != '*empty*' else 'Hệ thống mới'
-        sent_date = date_m.group(1).strip() if date_m and date_m.group(1).strip() != '*empty*' else datetime.now().strftime('%d/%m/%Y')
+            img_before = clean_cell(row.get('Hình trước'))
+            img_after = clean_cell(row.get('Hình sau'))
 
-        status_quo = status_m.group(1).strip() if status_m else ''
-        solution = solution_m.group(1).strip() if solution_m else ''
-        benefits = benefits_m.group(1).strip() if benefits_m else ''
-        resources = resources_m.group(1).strip() if resources_m else ''
-        expansion = expansion_m.group(1).strip() if expansion_m else ''
-        
-        val_str = val_m.group(1).strip() if val_m else ''
-        rw_str = rw_m.group(1).strip() if rw_m else ''
-        val_num = re.sub(r'[^\d]', '', val_str)
-        rw_num = re.sub(r'[^\d]', '', rw_str)
-        val_vnd = float(val_num) if val_num else None
-        reward_vnd = float(rw_num) if rw_num else None
+            note_text = clean_cell(row.get('Ghi chú'))
+            hashtags = extract_hashtags(note_text)
 
-        status = system_status_m.group(1).strip() if system_status_m and system_status_m.group(1).strip() != '*empty*' else 'Đề nghị mới'
-        tk_status = tk_status_m.group(1).strip() if tk_status_m and tk_status_m.group(1).strip() != '*empty*' else ''
-        dt_status = dt_status_m.group(1).strip() if dt_status_m and dt_status_m.group(1).strip() != '*empty*' else ''
+            full_text = (
+                f"Mã: {code} | Tên ý tưởng: {title} | Tác giả: {author} | Đơn vị: {unit} | "
+                f"Thực trạng: {status_quo} | Giải pháp: {solution} | Lợi ích: {benefits} | "
+                f"Nhân rộng: {expansion} | Nguồn lực: {resources}"
+            )
+            if hashtags:
+                full_text += f" | Hashtags: {hashtags}"
 
-        if title:
-            full_text = f"Mã: {code} | Tên ý tưởng: {title} | Tác giả: {author} | Đơn vị: {unit} | Thực trạng: {status_quo} | Giải pháp: {solution} | Lợi ích: {benefits} | Nhân rộng: {expansion} | Nguồn lực: {resources}"
             gs_records.append({
                 'ma_kaizen': code,
-                'nam': 2026,
+                'nam': year,
                 'ten_y_tuong': title,
                 'don_vi': unit,
                 'vi_tri': '',
@@ -92,29 +147,115 @@ try:
                 'nguon_luc': resources,
                 'danh_gia_hieu_qua': benefits,
                 'co_hoi_nhan_rong': expansion,
-                'mo_ta_cach_tinh': '',
+                'mo_ta_cach_tinh': calc_desc,
                 'gia_tri_lam_loi_vnd': val_vnd,
                 'tien_thuong_vnd': reward_vnd,
-                'tinh_trang_khen_thuong': 'Đã khen thưởng' if reward_vnd else '',
+                'tinh_trang_khen_thuong': reward_status,
                 'trang_thai': status,
                 'trang_thai_trien_khai': tk_status,
                 'trang_thai_duy_tri': dt_status,
                 'phan_loai': 'Google Sheet Kaizen',
                 'ngay_gui': sent_date,
-                'hinh_anh_truoc': '',
-                'hinh_anh_sau': '',
+                'hinh_anh_truoc': img_before,
+                'hinh_anh_sau': img_after,
+                'hashtags': hashtags,
                 'full_text_search': full_text
             })
 
-    print(f"Successfully extracted {len(gs_records)} Kaizens from Google Sheet.")
+        tagged_count = sum(1 for r in gs_records if r['hashtags'])
+        print(f"Successfully extracted {len(gs_records)} Kaizens from 'Data' tab ({tagged_count} with hashtags).")
+    else:
+        raise ValueError("Expected columns ('Mã ý tưởng', 'Ý tưởng') not found in Data tab.")
 except Exception as e:
-    print(f"Warning: Failed to fetch Google Sheet data: {e}")
+    print(f"Warning: Failed to fetch 'Data' tab ({e}). Falling back to merged share tab...")
+    try:
+        req = urllib.request.Request(google_sheet_csv_url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=20) as response:
+            csv_bytes = response.read()
+        df_gs = pd.read_csv(io.BytesIO(csv_bytes), header=None)
+        for idx, row in df_gs.iterrows():
+            row_text = '\n'.join([str(val) for val in row.values if pd.notna(val) and str(val).strip()])
+            if '💡 Tên ý tưởng:' not in row_text and '💡 Mã ý tưởng:' not in row_text:
+                continue
+            title_m = re.search(r'💡 Tên ý tưởng:\s*(.*?)(?=\n💡|\n👤|\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            code_m = re.search(r'💡 Mã ý tưởng:\s*(.*?)(?=\n👤|\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            author_m = re.search(r'👤 Họ và tên tác giả:\s*(.*?)(?=\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            unit_m = re.search(r'🏢 Đơn vị:\s*(.*?)(?=\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            date_m = re.search(r'📅 Ngày gửi:\s*(.*?)(?=\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            status_m = re.search(r'⚠️ Hiện trạng và vấn đề:\s*(.*?)(?=\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            solution_m = re.search(r'🛠️ Giải pháp:\s*(.*?)(?=\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            benefits_m = re.search(r'✨ Tính lợi ích:\s*(.*?)(?=\n💪|\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            resources_m = re.search(r'💪 Nguồn lực thực hiện:\s*(.*?)(?=\n🚀|\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            expansion_m = re.search(r'🚀 Cơ hội nhân rộng phát triển:\s*(.*?)(?=\n💰|\n🎁|\n📊|$)', row_text, re.DOTALL)
+            val_m = re.search(r'💰 Giá trị làm lợi:\s*([^\n\r]+)', row_text)
+            rw_m = re.search(r'🎁 Tiền thưởng:\s*([^\n\r]+)', row_text)
+            system_status_m = re.search(r'📊 Trạng thái \(hệ thống\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)', row_text, re.DOTALL)
+            tk_status_m = re.search(r'📊 Trạng thái triển khai \(TĐV\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)', row_text, re.DOTALL)
+            dt_status_m = re.search(r'📊 Trạng thái duy trì/mở rộng \(TĐV\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)', row_text, re.DOTALL)
+
+            title = title_m.group(1).strip() if title_m else ''
+            code = code_m.group(1).strip() if code_m else f'GS-2026-{idx+1}'
+            author = author_m.group(1).strip() if author_m and author_m.group(1).strip() != '*empty*' else 'Google Sheet Trực Tuyến'
+            unit = unit_m.group(1).strip() if unit_m and unit_m.group(1).strip() != '*empty*' else 'Hệ thống mới'
+            sent_date = date_m.group(1).strip() if date_m and date_m.group(1).strip() != '*empty*' else datetime.now().strftime('%d/%m/%Y')
+            status_quo = status_m.group(1).strip() if status_m else ''
+            solution = solution_m.group(1).strip() if solution_m else ''
+            benefits = benefits_m.group(1).strip() if benefits_m else ''
+            resources = resources_m.group(1).strip() if resources_m else ''
+            expansion = expansion_m.group(1).strip() if expansion_m else ''
+            val_vnd = parse_vnd(val_m.group(1)) if val_m else None
+            reward_vnd = parse_vnd(rw_m.group(1)) if rw_m else None
+            status = system_status_m.group(1).strip() if system_status_m and system_status_m.group(1).strip() != '*empty*' else 'Đề nghị mới'
+            tk_status = tk_status_m.group(1).strip() if tk_status_m and tk_status_m.group(1).strip() != '*empty*' else ''
+            dt_status = dt_status_m.group(1).strip() if dt_status_m and dt_status_m.group(1).strip() != '*empty*' else ''
+            hashtags = extract_hashtags(row_text)
+            if title:
+                full_text = f"Mã: {code} | Tên ý tưởng: {title} | Tác giả: {author} | Đơn vị: {unit} | Thực trạng: {status_quo} | Giải pháp: {solution} | Lợi ích: {benefits} | Nhân rộng: {expansion} | Nguồn lực: {resources}"
+                gs_records.append({
+                    'ma_kaizen': code,
+                    'nam': parse_year_from_date(sent_date, 2026),
+                    'ten_y_tuong': title,
+                    'don_vi': unit,
+                    'vi_tri': '',
+                    'nguoi_de_xuat': author,
+                    'thuc_trang': status_quo,
+                    'giai_phap': solution,
+                    'nguon_luc': resources,
+                    'danh_gia_hieu_qua': benefits,
+                    'co_hoi_nhan_rong': expansion,
+                    'mo_ta_cach_tinh': '',
+                    'gia_tri_lam_loi_vnd': val_vnd,
+                    'tien_thuong_vnd': reward_vnd,
+                    'tinh_trang_khen_thuong': 'Đã khen thưởng' if reward_vnd else '',
+                    'trang_thai': status,
+                    'trang_thai_trien_khai': tk_status,
+                    'trang_thai_duy_tri': dt_status,
+                    'phan_loai': 'Google Sheet Kaizen',
+                    'ngay_gui': sent_date,
+                    'hinh_anh_truoc': '',
+                    'hinh_anh_sau': '',
+                    'hashtags': hashtags,
+                    'full_text_search': full_text
+                })
+        print(f"Fallback extracted {len(gs_records)} Kaizens.")
+    except Exception as e2:
+        print(f"Warning: Fallback also failed: {e2}")
 
 records.extend(gs_records)
 
 # -------------------------------------------------------------
 # 2. PARSE LOCAL MASTER EXCEL (80+ KAIZENS 2020-2025)
 # -------------------------------------------------------------
+master_hashtags_file = 'master_kaizen_hashtags.json'
+master_hashtags = {}
+if os.path.exists(master_hashtags_file):
+    try:
+        with open(master_hashtags_file, 'r', encoding='utf-8') as f:
+            master_hashtags = json.load(f)
+        print(f"Loaded {len(master_hashtags)} standardized hashtags for Master Kaizens.")
+    except Exception as e:
+        print(f"Warning: Could not load {master_hashtags_file}: {e}")
+
 raw_extra = {}
 if os.path.exists(json_raw_file):
     try:
@@ -205,7 +346,10 @@ if os.path.exists(excel_file):
                 if not benefits and 'benefits' in extra_data:
                     benefits = extra_data['benefits']
 
+        master_tag_str = extract_hashtags(master_hashtags.get(code, ''))
         full_text = f"Mã: {code} | Tên ý tưởng: {title} | Đơn vị: {unit} | Người đề xuất: {submitter} | Thực trạng: {status_quo} | Giải pháp: {solution} | Lợi ích: {benefits} | Nhân rộng: {expansion} | Nguồn lực: {resources}"
+        if master_tag_str:
+            full_text += f" | Hashtags: {master_tag_str}"
 
         records.append({
             'ma_kaizen': code,
@@ -224,12 +368,36 @@ if os.path.exists(excel_file):
             'tien_thuong_vnd': reward_vnd,
             'tinh_trang_khen_thuong': reward_status,
             'trang_thai': status if status else 'Đã triển khai',
+            'trang_thai_trien_khai': '',
+            'trang_thai_duy_tri': '',
             'phan_loai': category if category else 'Master Kaizen',
             'ngay_gui': date_sent,
             'hinh_anh_truoc': img_before,
             'hinh_anh_sau': img_after,
+            'hashtags': master_tag_str,
             'full_text_search': full_text
         })
+elif os.path.exists('kaizen_database.json'):
+    # In CI environments (e.g. GitHub Actions) where local Master Excel isn't present,
+    # preserve existing historical Master records (2020-2025) and apply standardized hashtags.
+    try:
+        with open('kaizen_database.json', 'r', encoding='utf-8') as f:
+            prev_records = json.load(f)
+        preserved = 0
+        for r in prev_records:
+            if 'Google Sheet' not in str(r.get('phan_loai', '')):
+                code = r.get('ma_kaizen', '')
+                tag_str = extract_hashtags(master_hashtags.get(code, r.get('hashtags', '')))
+                r['hashtags'] = tag_str
+                r.setdefault('trang_thai_trien_khai', '')
+                r.setdefault('trang_thai_duy_tri', '')
+                if tag_str and 'Hashtags:' not in str(r.get('full_text_search', '')):
+                    r['full_text_search'] = f"{r.get('full_text_search', '')} | Hashtags: {tag_str}"
+                records.append(r)
+                preserved += 1
+        print(f"Preserved {preserved} historical Master Kaizen records from existing JSON.")
+    except Exception as e:
+        print(f"Warning: Could not preserve historical records: {e}")
 
 # -------------------------------------------------------------
 # 3. DEDUPLICATE & SAVE DATABASES
@@ -276,10 +444,13 @@ CREATE TABLE kaizen_records (
     tien_thuong_vnd REAL,
     tinh_trang_khen_thuong TEXT,
     trang_thai TEXT,
+    trang_thai_trien_khai TEXT,
+    trang_thai_duy_tri TEXT,
     phan_loai TEXT,
     ngay_gui TEXT,
     hinh_anh_truoc TEXT,
     hinh_anh_sau TEXT,
+    hashtags TEXT,
     full_text_search TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )
@@ -293,34 +464,40 @@ CREATE VIRTUAL TABLE kaizen_fts USING fts5(
     thuc_trang,
     giai_phap,
     danh_gia_hieu_qua,
+    hashtags,
     full_text_search
 )
 ''')
 
 for rec in records:
+    rec.setdefault('trang_thai_trien_khai', '')
+    rec.setdefault('trang_thai_duy_tri', '')
+    rec.setdefault('hashtags', '')
     cursor.execute('''
     INSERT INTO kaizen_records (
         ma_kaizen, nam, ten_y_tuong, don_vi, vi_tri, nguoi_de_xuat,
         thuc_trang, giai_phap, nguon_luc, danh_gia_hieu_qua, co_hoi_nhan_rong,
         mo_ta_cach_tinh, gia_tri_lam_loi_vnd, tien_thuong_vnd, tinh_trang_khen_thuong,
-        trang_thai, phan_loai, ngay_gui, hinh_anh_truoc, hinh_anh_sau, full_text_search
+        trang_thai, trang_thai_trien_khai, trang_thai_duy_tri, phan_loai, ngay_gui,
+        hinh_anh_truoc, hinh_anh_sau, hashtags, full_text_search
     ) VALUES (
         :ma_kaizen, :nam, :ten_y_tuong, :don_vi, :vi_tri, :nguoi_de_xuat,
         :thuc_trang, :giai_phap, :nguon_luc, :danh_gia_hieu_qua, :co_hoi_nhan_rong,
         :mo_ta_cach_tinh, :gia_tri_lam_loi_vnd, :tien_thuong_vnd, :tinh_trang_khen_thuong,
-        :trang_thai, :phan_loai, :ngay_gui, :hinh_anh_truoc, :hinh_anh_sau, :full_text_search
+        :trang_thai, :trang_thai_trien_khai, :trang_thai_duy_tri, :phan_loai, :ngay_gui,
+        :hinh_anh_truoc, :hinh_anh_sau, :hashtags, :full_text_search
     )
     ''', rec)
 
     cursor.execute('''
     INSERT INTO kaizen_fts (
-        ma_kaizen, ten_y_tuong, don_vi, thuc_trang, giai_phap, danh_gia_hieu_qua, full_text_search
+        ma_kaizen, ten_y_tuong, don_vi, thuc_trang, giai_phap, danh_gia_hieu_qua, hashtags, full_text_search
     ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?
     )
     ''', (
         rec['ma_kaizen'], rec['ten_y_tuong'], rec['don_vi'], rec['thuc_trang'],
-        rec['giai_phap'], rec['danh_gia_hieu_qua'], rec['full_text_search']
+        rec['giai_phap'], rec['danh_gia_hieu_qua'], rec['hashtags'], rec['full_text_search']
     ))
 
 conn.commit()

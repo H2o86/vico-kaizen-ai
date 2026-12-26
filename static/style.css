@@ -1648,3 +1648,154 @@ textarea:focus {
 .chat-send-btn:hover {
     background: linear-gradient(135deg, #d97706, #b45309);
 }
+
+
+/* =========================================================
+   HASHTAG ENGINE UI (Pills, Matched Highlights, Quick Filter)
+   ========================================================= */
+.input-tags-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.input-tags-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-right: 2px;
+}
+
+.speed-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(16, 185, 129, 0.14);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.hashtag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+    margin-bottom: 6px;
+}
+
+.hashtag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(59, 130, 246, 0.12);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.25);
+    transition: all 0.15s ease;
+}
+
+.hashtag-pill.tag-clickable {
+    cursor: pointer;
+}
+
+.hashtag-pill.tag-clickable:hover {
+    background: rgba(59, 130, 246, 0.28);
+    color: #fff;
+    border-color: rgba(96, 165, 250, 0.6);
+}
+
+.hashtag-pill.tag-matched {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fde68a;
+    border: 1px solid rgba(245, 158, 11, 0.65);
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.25);
+}
+
+.hashtag-pill.tag-tech {
+    background: rgba(14, 165, 233, 0.16);
+    color: #7dd3fc;
+    border: 1px solid rgba(14, 165, 233, 0.35);
+}
+
+.hashtag-pill.tag-muted {
+    background: rgba(148, 163, 184, 0.1);
+    color: #94a3b8;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.db-hashtag-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 18px;
+    padding: 10px 14px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.db-hashtag-bar:empty {
+    display: none;
+}
+
+.db-hashtag-bar-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-right: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.db-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: rgba(59, 130, 246, 0.12);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.25);
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.db-tag-chip:hover {
+    background: rgba(59, 130, 246, 0.28);
+    color: #fff;
+}
+
+.db-tag-chip.active {
+    background: linear-gradient(135deg, #2563eb, #7c3aed);
+    color: #fff;
+    border-color: #60a5fa;
+    box-shadow: 0 2px 10px rgba(59, 130, 246, 0.35);
+}
+
+.db-tag-chip .tag-cnt {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.28);
+    color: #cbd5e1;
+}
+
+.table-hashtags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+}

@@ -6,9 +6,10 @@ from fastapi import FastAPI, Request, Query
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from kaizen_ai_checker import KaizenDuplicateChecker
+from collections import Counter
+from kaizen_ai_checker import KaizenDuplicateChecker, parse_hashtags
 
-app = FastAPI(title="VICO Kaizen AI Web Tool", version="2.5")
+app = FastAPI(title="VICO Kaizen AI Web Tool", version="3.0")
 
 # Ensure static & templates dirs exist
 os.makedirs("static", exist_ok=True)
@@ -61,20 +62,54 @@ async def get_stats():
     cursor.execute("SELECT nam, COUNT(*) FROM kaizen_records GROUP BY nam ORDER BY nam ASC")
     year_counts = dict(cursor.fetchall())
 
+    tagged_kaizens = 0
+    try:
+        cursor.execute("SELECT COUNT(*) FROM kaizen_records WHERE hashtags IS NOT NULL AND TRIM(hashtags) != ''")
+        tagged_kaizens = cursor.fetchone()[0]
+    except Exception:
+        tagged_kaizens = 0
+
     conn.close()
 
     return {
         "total_kaizens": total_kaizens,
+        "tagged_kaizens": tagged_kaizens,
         "status_counts": status_counts,
         "unit_counts": unit_counts,
         "year_counts": year_counts
     }
 
+@app.get("/api/hashtags")
+async def get_top_hashtags(limit: int = Query(20, ge=1, le=50)):
+    """Return top technical hashtags across the database for quick UI filtering."""
+    conn = sqlite3.connect('kaizen_database.db')
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT hashtags FROM kaizen_records WHERE hashtags IS NOT NULL AND TRIM(hashtags) != ''")
+        rows = cursor.fetchall()
+    except Exception:
+        rows = []
+    conn.close()
+
+    counts = Counter()
+    display_map = {}
+    for (tag_str,) in rows:
+        _, tech_tags, _ = parse_hashtags(tag_str)
+        for t in tech_tags:
+            low = t.lower()
+            counts[low] += 1
+            if low not in display_map:
+                display_map[low] = t
+
+    top_tags = [{"tag": display_map[low], "count": cnt} for low, cnt in counts.most_common(limit)]
+    return {"hashtags": top_tags}
+
 @app.get("/api/kaizens")
 async def get_kaizens(
-    q: str = Query("", description="Từ khóa tìm kiếm"),
+    q: str = Query("", description="Từ khóa tìm kiếm (hỗ trợ cả #hashtag)"),
     unit: str = Query("", description="Lọc theo đơn vị"),
     status: str = Query("", description="Lọc theo trạng thái"),
+    tag: str = Query("", description="Lọc theo hashtag"),
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100)
 ):
@@ -86,9 +121,9 @@ async def get_kaizens(
     where_clauses = []
 
     if q.strip():
-        where_clauses.append("(ma_kaizen LIKE ? OR ten_y_tuong LIKE ? OR thuc_trang LIKE ? OR giai_phap LIKE ? OR don_vi LIKE ?)")
+        where_clauses.append("(ma_kaizen LIKE ? OR ten_y_tuong LIKE ? OR thuc_trang LIKE ? OR giai_phap LIKE ? OR don_vi LIKE ? OR nguoi_de_xuat LIKE ? OR hashtags LIKE ?)")
         pattern = f"%{q.strip()}%"
-        params.extend([pattern, pattern, pattern, pattern, pattern])
+        params.extend([pattern, pattern, pattern, pattern, pattern, pattern, pattern])
 
     if unit.strip():
         where_clauses.append("don_vi = ?")
@@ -97,6 +132,13 @@ async def get_kaizens(
     if status.strip():
         where_clauses.append("trang_thai = ?")
         params.append(status.strip())
+
+    if tag.strip():
+        clean_tag = tag.strip()
+        if not clean_tag.startswith("#"):
+            clean_tag = "#" + clean_tag
+        where_clauses.append("LOWER(hashtags) LIKE ?")
+        params.append(f"%{clean_tag.lower()}%")
 
     where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
@@ -107,10 +149,13 @@ async def get_kaizens(
     data_query = f"""
         SELECT id, ma_kaizen, nam, ten_y_tuong, don_vi, nguoi_de_xuat,
                thuc_trang, giai_phap, nguon_luc, danh_gia_hieu_qua,
-               trang_thai, phan_loai, ngay_gui, hinh_anh_truoc, hinh_anh_sau
+               trang_thai, trang_thai_trien_khai, trang_thai_duy_tri,
+               phan_loai, ngay_gui, hinh_anh_truoc, hinh_anh_sau,
+               gia_tri_lam_loi_vnd, tien_thuong_vnd, tinh_trang_khen_thuong,
+               hashtags
         FROM kaizen_records
         {where_sql}
-        ORDER BY id DESC
+        ORDER BY id ASC
         LIMIT ? OFFSET ?
     """
     cursor.execute(data_query, params + [limit, offset])
@@ -119,6 +164,7 @@ async def get_kaizens(
 
     kaizens = []
     for r in rows:
+        all_tags, _, _ = parse_hashtags(r[20] or "")
         kaizens.append({
             "id": r[0],
             "ma_kaizen": r[1],
@@ -131,10 +177,17 @@ async def get_kaizens(
             "nguon_luc": r[8],
             "danh_gia_hieu_qua": r[9],
             "trang_thai": r[10],
-            "phan_loai": r[11],
-            "ngay_gui": r[12],
-            "hinh_anh_truoc": r[13],
-            "hinh_anh_sau": r[14]
+            "trang_thai_trien_khai": r[11],
+            "trang_thai_duy_tri": r[12],
+            "phan_loai": r[13],
+            "ngay_gui": r[14],
+            "hinh_anh_truoc": r[15],
+            "hinh_anh_sau": r[16],
+            "gia_tri_lam_loi_vnd": r[17],
+            "tien_thuong_vnd": r[18],
+            "tinh_trang_khen_thuong": r[19],
+            "hashtags": r[20] or "",
+            "hashtags_list": all_tags
         })
 
     return {
@@ -173,26 +226,37 @@ async def evaluate_gemini(req: EvaluateRequest):
 
     res_vec = ai_checker.evaluate_proposal(content_text=content_text, top_k=req.top_k)
     candidates = res_vec.get("matched_kaizens", [])
+    input_tags_str = " ".join(res_vec.get("input_hashtags", [])) or "Không có (văn bản thuần)"
 
     cand_text = ""
     for idx, c in enumerate(candidates):
-        cand_text += f"\n{idx+1}. Mã Kaizen: [{c['ma_kaizen']}] | Năm: {c['nam']} | Tác giả: {c['nguoi_de_xuat']} ({c.get('don_vi', 'VICO')})\n   Tên ý tưởng: {c['ten_y_tuong']}\n   Thực trạng: {c.get('thuc_trang', 'N/A')}\n   Giải pháp: {c.get('giai_phap', 'N/A')}\n   Thưởng gốc: {c.get('tien_thuong_vnd', 'Theo quy chế VICO')}\n"
+        tags_str = c.get('hashtags') or 'Chưa gắn hashtag'
+        matched_tags_str = " ".join(c.get('matched_hashtags') or []) or 'Không'
+        cand_text += (
+            f"\n{idx+1}. Mã Kaizen: [{c['ma_kaizen']}] | Năm: {c['nam']} | Tác giả: {c['nguoi_de_xuat']} ({c.get('don_vi', 'VICO')})\n"
+            f"   Hashtags: {tags_str} | Hashtag kỹ thuật khớp: {matched_tags_str}\n"
+            f"   Tên ý tưởng: {c['ten_y_tuong']}\n"
+            f"   Thực trạng: {c.get('thuc_trang', 'N/A')}\n"
+            f"   Giải pháp: {c.get('giai_phap', 'N/A')}\n"
+            f"   Thưởng gốc: {c.get('tien_thuong_vnd', 'Theo quy chế VICO')}\n"
+        )
 
     prompt_text = f"""Bạn là Chuyên gia Cao cấp Đánh giá Cải tiến (Senior Kaizen Specialist) của Công ty VICO.
-Nhiệm vụ của bạn là đọc hiểu bản chất kỹ thuật, thực trạng và giải pháp của đề tài mới, sau đó đối chiếu ngữ nghĩa sâu với danh sách các đề tài đã có trong CSDL VICO bên dưới.
+Nhiệm vụ của bạn là đọc hiểu bản chất kỹ thuật, thực trạng, giải pháp và bộ Hashtag phân loại của đề tài mới, sau đó đối chiếu ngữ nghĩa sâu với danh sách các đề tài đã có trong CSDL VICO bên dưới.
 
 NỘI DUNG ĐỀ TÀI CẢI TIẾN MỚI CẦN ĐÁNH GIÁ:
 \"\"\"
 {content_text}
 \"\"\"
+HASHTAG NHẬN DIỆN TỪ BÀI MỚI: {input_tags_str}
 
 DANH SÁCH {len(candidates)} ĐỀ TÀI LỊCH SỬ CÓ KHẢ NĂNG TƯƠNG ĐỒNG CAO NHẤT TRONG CSDL VICO:
 {cand_text}
 
-QUY TẮC ĐÁNH GIÁ & KHEN THƯỞNG CỦA VICO:
-1. Trùng lặp hoàn toàn (>= 70%): Phân loại "🔴 TRÙNG LẮP HOÀN TOÀN" (Mức thưởng: 0 VNĐ - Bác bỏ).
-2. Giải pháp mở rộng/nhân rộng (35% - 69%): Phân loại "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)" (Mức thưởng = 50% mức thưởng gốc).
-3. Ý tưởng mới độc lập (< 35%): Phân loại "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)".
+QUY TẮC ĐÁNH GIÁ & KHEN THƯỞNG CỦA VICO (CHÚ Ý PHÂN BIỆT NHỜ ĐỐI TƯỢNG + GIẢI PHÁP + ĐƠN VỊ):
+1. Trùng lặp hoàn toàn (>= 70%): Cùng đối tượng/thiết bị, cùng cơ chế giải pháp và cùng phạm vi/đơn vị → Phân loại "🔴 TRÙNG LẮP HOÀN TOÀN" (Mức thưởng: 0 VNĐ - Bác bỏ).
+2. Giải pháp mở rộng/nhân rộng (35% - 69%): Cùng nguyên lý/cơ chế giải pháp nhưng áp dụng sang máy khác, sản phẩm khác hoặc đơn vị khác → Phân loại "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)" (Mức thưởng = 50% mức thưởng gốc).
+3. Ý tưởng mới độc lập (< 35%): Không dựa trên giải pháp tương tự (chú ý: các hashtag chung như #NangSuat, #Muda, #DaApDung, #PXHoanThien KHÔNG phải bằng chứng trùng lặp) → Phân loại "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)".
 
 YÊU CẦU TRẢ VỀ:
 Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown code block hay text thừa) theo đúng cấu trúc:
@@ -273,6 +337,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
         "max_similarity_pct": parsed_res.get("max_similarity_pct", res_vec.get("max_similarity_pct")),
         "risk_level": parsed_res.get("risk_level", res_vec.get("risk_level")),
         "risk_code": parsed_res.get("risk_code", res_vec.get("risk_code")),
+        "input_hashtags": res_vec.get("input_hashtags", []),
+        "input_tech_hashtags": res_vec.get("input_tech_hashtags", []),
         "reward_policy": f"🧠 [KẾT QUẢ ĐÁNH GIÁ CHUYÊN SÂU BỞI GEMINI AI ({used_model})]\n\n" + parsed_res.get("reward_policy", ""),
         "matched_kaizens": merged_matches
     }

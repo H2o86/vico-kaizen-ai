@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
     <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=567.0">
+    <link rel="stylesheet" href="/static/style.css?v=568.0">
 </head>
 <body>
     <div class="app-container">
@@ -26,7 +26,7 @@
             
             <div class="navbar-actions">
                 <div class="stat-pill version-pill" id="stat-version-pill" title="Phiên bản hệ thống và thời gian cập nhật code mới nhất">
-                    <i class="fa-solid fa-code-branch"></i> <strong id="sys-version-tag">v558.2</strong> (<span id="sys-build-time">26/08/2026 15:35</span>)
+                    <i class="fa-solid fa-code-branch"></i> <strong id="sys-version-tag">v568.0</strong> (<span id="sys-build-time">26/12/2026</span>)
                 </div>
                 <div class="stat-pill" id="stat-total-pill">
                     <i class="fa-solid fa-database"></i> <span id="stat-total-count">...</span> Kaizens
@@ -88,7 +88,7 @@
                     <form id="eval-form" onsubmit="handleEvaluate(event)">
                         <div class="form-group">
                             <label for="input-content">Nội Dung Đề Tài Cải Tiến <span class="required">*</span></label>
-                            <textarea id="input-content" rows="11" placeholder="Dán toàn bộ nội dung cải tiến (Tên đề tài, Thực trạng/Vấn đề, Giải pháp đề xuất)..." required></textarea>
+                            <textarea id="input-content" rows="11" placeholder="Dán toàn bộ nội dung cải tiến (Tên đề tài, Thực trạng/Vấn đề, Giải pháp đề xuất và dòng HASHTAG nếu có từ Trợ lý Cải tiến)..." required></textarea>
                         </div>
 
                         <div class="form-row">
@@ -107,8 +107,8 @@
                             <div class="guide-title"><i class="fa-solid fa-circle-info"></i> Hướng dẫn lựa chọn 3 công cụ AI hỗ trợ:</div>
                             <div class="guide-grid">
                                 <div class="guide-item">
-                                    <span class="guide-badge badge-bolt"><i class="fa-solid fa-bolt"></i> 1. Vector AI (Đánh Giá Nhanh)</span>
-                                    <p>So sánh véc-tơ siêu tốc (0.01s). Quét sạch cụm từ kỹ thuật & đối sách trùng lặp.</p>
+                                    <span class="guide-badge badge-bolt"><i class="fa-solid fa-bolt"></i> 1. Vector AI + Hashtag (Siêu Tốc)</span>
+                                    <p>Kết hợp ma trận TF-IDF &amp; chỉ mục Hashtag kỹ thuật (0.01s), lọc nhiễu tag chung để bắt trúng đối tượng &amp; giải pháp.</p>
                                 </div>
                                 <div class="guide-item">
                                     <span class="guide-badge badge-brain"><i class="fa-solid fa-brain"></i> 2. Gemini LLM (Đánh Giá Trùng Sâu)</span>
@@ -166,6 +166,7 @@
                                 <div class="summary-headline">
                                     <div class="risk-badge" id="res-risk-badge">...</div>
                                     <div class="res-title-text" id="res-idea-title">...</div>
+                                    <div class="input-tags-bar hidden" id="res-input-tags"></div>
                                 </div>
                             </div>
 
@@ -193,7 +194,7 @@
                 <div class="db-controls">
                     <div class="search-box">
                         <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="db-search-input" placeholder="Tìm kiếm theo Mã Kaizen, Tên ý tưởng, Thực trạng, Giải pháp, Người đề xuất..." onkeyup="debounceSearch()">
+                        <input type="text" id="db-search-input" placeholder="Tìm kiếm theo Mã Kaizen, Tên ý tưởng, Giải pháp, Người đề xuất hoặc #Hashtag (VD: #CheTaoDoGa)..." onkeyup="debounceSearch()">
                     </div>
 
                     <div class="filter-group">
@@ -201,6 +202,11 @@
                             <option value="">Tất cả Trạng thái</option>
                         </select>
                     </div>
+                </div>
+
+                <!-- Quick Technical Hashtag Filter Bar -->
+                <div class="db-hashtag-bar" id="db-hashtag-bar">
+                    <!-- Populated dynamically -->
                 </div>
 
                 <!-- Table View -->
@@ -324,6 +330,6 @@
         </div>
     </div>
 
-    <script src="/static/app.js?v=567.0"></script>
+    <script src="/static/app.js?v=568.0"></script>
 </body>
 </html>

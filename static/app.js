@@ -1,12 +1,124 @@
 let currentPage = 1;
 let searchDebounceTimer = null;
 let allKaizensCache = [];
+let lastMatchedKaizensMap = {};
+let activeHashtagFilter = "";
 let isLocalServer = true;
 
-const LIVE_GS_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS3V5Gp8fEM7amTugmV5tXM6ROfKi2X_q-WABk9TJutPITpF0tJd1gBWQ-tKaCHnKpvBqEHymFWbdVT/pub?gid=693129581&single=true&output=csv';
+// Primary tab 'Data' (gid=1248666712) includes structured columns + 'Ghi chú' with hashtags
+const LIVE_GS_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS3V5Gp8fEM7amTugmV5tXM6ROfKi2X_q-WABk9TJutPITpF0tJd1gBWQ-tKaCHnKpvBqEHymFWbdVT/pub?gid=1248666712&single=true&output=csv';
 
-const APP_VERSION = "v567.0";
-const APP_BUILD_TIME = "09/10/2026 - 14:25";
+const APP_VERSION = "v568.0";
+const APP_BUILD_TIME = "26/12/2026 - 10:50";
+
+const FORMULA_ERROR_TAGS = new Set(['#error', '#ref', '#value', '#name', '#div', '#na', '#num', '#null']);
+const NOISE_TAGS = new Set([
+    '#daapdung', '#dexuat',
+    '#nangsuat', '#chatluong', '#antoan', '#chiphi', '#5s', '#moitruong', '#baomat',
+    '#muda', '#mura', '#muri', '#kaizen', '#ci',
+    '#loichatluong', '#ruiroantoan', '#huhongthietbi', '#thaotacthucong'
+]);
+const UNIT_TAGS = new Set([
+    '#pxhoanthien', '#phongkscl', '#phongthietbi', '#pxnhietluyen', '#nhamaydisa',
+    '#pxkhuon', '#phonghcns', '#pxcodien', '#phongcaitien', '#pxgcck', '#phongnctn',
+    '#phongnccn', '#pxduc1', '#pxmauxop', '#phongkehoach', '#phongktkt', '#phongvattu',
+    '#phongkdqt', '#phongktcn', '#toancongty', '#xuongduc2', '#bophankcs',
+    '#hoanthienkscl', '#phongkinhdoanhquocte', '#phonghanhchinhnhansu'
+]);
+
+function stripAccentsJS(text) {
+    if (!text) return "";
+    return String(text)
+        .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9#\s]/g, ' ')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function splitCamelCaseTagJS(tag) {
+    const body = String(tag || '').replace(/^#/, '');
+    if (!body) return '';
+    return body
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+        .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+        .replace(/(\d)([a-zA-Z])/g, '$1 $2')
+        .replace(/_/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+}
+
+function parseHashtagsJS(text) {
+    if (!text) return { all: [], tech: [], unit: [] };
+    const raw = String(text).match(/#[A-Za-z0-9_]+/g) || [];
+    const seen = new Set();
+    const all = [], tech = [], unit = [];
+    for (const tag of raw) {
+        const low = tag.toLowerCase();
+        if (FORMULA_ERROR_TAGS.has(low) || tag.length <= 2 || seen.has(low)) continue;
+        seen.add(low);
+        all.push(tag);
+        if (UNIT_TAGS.has(low)) unit.push(tag);
+        else if (!NOISE_TAGS.has(low)) tech.push(tag);
+    }
+    return { all, tech, unit };
+}
+
+function parseVndJS(val) {
+    if (val === null || val === undefined) return null;
+    if (typeof val === 'number') return val > 0 ? val : null;
+    let s = String(val).trim();
+    if (!s || ['nan', 'none', '*empty*'].includes(s.toLowerCase())) return null;
+    s = s.replace(/[^\d.,]/g, '');
+    if (!s) return null;
+    if (/\.\d{1,2}$/.test(s)) {
+        s = s.replace(/,/g, '');
+    } else if (/,\d{1,2}$/.test(s)) {
+        s = s.replace(/\./g, '').replace(/,/g, '.');
+    } else {
+        s = s.replace(/[,.]/g, '');
+    }
+    const num = parseFloat(s);
+    return !isNaN(num) && num > 0 ? num : null;
+}
+
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function renderHashtagPillsHTML(tagsInput, matchedTags = [], clickable = false, maxDisplay = 10) {
+    const parsed = Array.isArray(tagsInput) ? { all: tagsInput } : parseHashtagsJS(tagsInput);
+    const tags = parsed.all || [];
+    if (!tags.length) return '';
+
+    const matchedSet = new Set((matchedTags || []).map(t => t.toLowerCase()));
+    const sorted = [...tags].sort((a, b) => {
+        const am = matchedSet.has(a.toLowerCase()) ? 0 : (NOISE_TAGS.has(a.toLowerCase()) ? 2 : 1);
+        const bm = matchedSet.has(b.toLowerCase()) ? 0 : (NOISE_TAGS.has(b.toLowerCase()) ? 2 : 1);
+        return am - bm;
+    });
+
+    return sorted.slice(0, maxDisplay).map(tag => {
+        const low = tag.toLowerCase();
+        let cls = 'hashtag-pill';
+        if (matchedSet.has(low)) cls += ' tag-matched';
+        else if (NOISE_TAGS.has(low)) cls += ' tag-muted';
+        else if (!UNIT_TAGS.has(low)) cls += ' tag-tech';
+        if (clickable) cls += ' tag-clickable';
+        const safeTag = escapeHtml(tag);
+        const clickAttr = clickable ? ` onclick="event.stopPropagation(); filterByHashtag('${safeTag}')"` : '';
+        const icon = matchedSet.has(low) ? '<i class="fa-solid fa-check"></i> ' : '';
+        return `<span class="${cls}"${clickAttr}>${icon}${safeTag}</span>`;
+    }).join('');
+}
 
 document.addEventListener("DOMContentLoaded", async () => {
     setElementText("sys-version-tag", APP_VERSION);
@@ -125,6 +237,7 @@ async function initApp() {
         if (res.ok) {
             isLocalServer = true;
             fetchStats();
+            fetchTopHashtags();
             fetchDatabase(1);
             return;
         }
@@ -139,13 +252,14 @@ async function initApp() {
 
 async function loadStaticJSONDatabase() {
     try {
-        const res = await fetch("./kaizen_database.json?v=557.0");
+        const res = await fetch("./kaizen_database.json?v=568.0");
         allKaizensCache = await res.json();
         
-        // Fetch live updates from Google Sheet with 100% strict deduplication
+        // Fetch live updates from Google Sheet Data tab with hashtag sync & strict deduplication
         await fetchLiveGoogleSheetUpdates();
 
         updateUIStats();
+        renderTopHashtagsFromCache();
         renderStaticTable(1);
 
     } catch (err) {
@@ -188,7 +302,7 @@ function parseRFC4180CSV(text) {
     return rows;
 }
 
-// Fetch live updates from Google Sheet directly in browser with 100% exact deduplication
+// Fetch live updates from Google Sheet 'Data' tab directly in browser (with hashtags)
 async function fetchLiveGoogleSheetUpdates() {
     try {
         const res = await fetch(LIVE_GS_CSV_URL + "&_t=" + Date.now());
@@ -199,22 +313,32 @@ async function fetchLiveGoogleSheetUpdates() {
         const parsedGS = parseGoogleSheetRows(csvRows);
 
         if (parsedGS && parsedGS.length > 0) {
+            const byCode = new Map();
+            allKaizensCache.forEach((k, i) => {
+                if (k.ma_kaizen) byCode.set(k.ma_kaizen, i);
+            });
             const existingTitles = new Set(allKaizensCache.map(k => (k.ten_y_tuong || '').toLowerCase().trim()));
-            const existingCodes = new Set(allKaizensCache.map(k => k.ma_kaizen));
             let newAdded = 0;
+            let updatedCount = 0;
 
             parsedGS.forEach(item => {
+                const code = item.ma_kaizen;
                 const normTitle = (item.ten_y_tuong || '').toLowerCase().trim();
-                if (normTitle && !existingTitles.has(normTitle) && !existingCodes.has(item.ma_kaizen)) {
+                if (code && byCode.has(code)) {
+                    // Refresh existing record with latest status, reward, and hashtags
+                    const idx = byCode.get(code);
+                    allKaizensCache[idx] = { ...allKaizensCache[idx], ...item };
+                    updatedCount++;
+                } else if (normTitle && !existingTitles.has(normTitle)) {
                     allKaizensCache.unshift(item);
                     existingTitles.add(normTitle);
-                    existingCodes.add(item.ma_kaizen);
+                    if (code) byCode.set(code, 0);
                     newAdded++;
                 }
             });
 
-            if (newAdded > 0) {
-                console.log(`[Google Sheet Live Sync] Added ${newAdded} brand new Kaizens in real-time!`);
+            if (newAdded > 0 || updatedCount > 0) {
+                console.log(`[Google Sheet Live Sync] +${newAdded} new, ${updatedCount} refreshed with latest hashtags/status.`);
             }
         }
     } catch (e) {
@@ -222,78 +346,81 @@ async function fetchLiveGoogleSheetUpdates() {
     }
 }
 
-// Parse structured CSV rows
+// Parse structured CSV rows from tab 'Data' (gid=1248666712)
 function parseGoogleSheetRows(csvRows) {
-    const records = [];
+    if (!csvRows || csvRows.length < 2) return [];
+    const header = csvRows[0].map(h => (h || '').trim());
+    const colIdx = (name) => header.findIndex(h => h === name);
 
-    csvRows.forEach((row, idx) => {
-        const rowText = row.filter(val => val && val.trim()).join('\n');
-        if (!rowText.includes("💡 Tên ý tưởng:") && !rowText.includes("💡 Mã ý tưởng:")) return;
+    const iCode = colIdx('Mã ý tưởng');
+    const iTitle = colIdx('Ý tưởng');
 
-        const titleM = rowText.match(/💡 Tên ý tưởng:\s*(.*?)(?=\n💡|\n👤|\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const codeM = rowText.match(/💡 Mã ý tưởng:\s*(.*?)(?=\n👤|\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const authorM = rowText.match(/👤 Họ và tên tác giả:\s*(.*?)(?=\n🏢|\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const unitM = rowText.match(/🏢 Đơn vị:\s*(.*?)(?=\n📅|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const dateM = rowText.match(/📅 Ngày gửi:\s*(.*?)(?=\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
+    // Structured 'Data' tab parser
+    if (iCode !== -1 && iTitle !== -1) {
+        const iAuthor = colIdx('Họ và tên');
+        const iUnit = colIdx('Đơn vị');
+        const iStatusQuo = colIdx('Thực trạng');
+        const iSolution = colIdx('Giải pháp');
+        const iBenefit = colIdx('Lợi ích mang lại');
+        const iResource = colIdx('Nguồn lực sử dụng');
+        const iExpand = colIdx('Cơ hội nhân rộng phát triển');
+        const iStatus = colIdx('Trạng thái');
+        const iRewardSt = colIdx('Tình trạng khen thưởng');
+        const iDate = colIdx('Ngày gửi');
+        const iNote = colIdx('Ghi chú');
+        const iVal = colIdx('Giá trị làm lợi (VND)');
+        const iRw = colIdx('Tiền thưởng (VND)');
+        const iTk = colIdx('Trạng thái triển khai');
+        const iDt = colIdx('Trạng thái duy trì/mở rộng');
 
-        const statusM = rowText.match(/⚠️ Hiện trạng và vấn đề:\s*(.*?)(?=\n🛠️|\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const solM = rowText.match(/🛠️ Giải pháp:\s*(.*?)(?=\n✨|\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const benM = rowText.match(/✨ Tính lợi ích:\s*(.*?)(?=\n💪|\n🚀|\n💰|\n🎁|\n📊|$)/s);
-        const resM = rowText.match(/💪 Nguồn lực thực hiện:\s*(.*?)(?=\n🚀|\n💰|\n🎁|\n📊|$)/s);
+        const cell = (row, idx) => {
+            if (idx < 0 || idx >= row.length) return '';
+            const v = (row[idx] || '').trim();
+            return ['*empty*', 'nan', 'none'].includes(v.toLowerCase()) ? '' : v;
+        };
 
-        const valM = rowText.match(/💰 Giá trị làm lợi:\s*([^\n\r]+)/);
-        const rwM = rowText.match(/🎁 Tiền thưởng:\s*([^\n\r]+)/);
-        
-        const sysM = rowText.match(/📊 Trạng thái \(hệ thống\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)/s);
-        const tkM = rowText.match(/📊 Trạng thái triển khai \(TĐV\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)/s);
-        const dtM = rowText.match(/📊 Trạng thái duy trì\/mở rộng \(TĐV\):\s*(.*?)(?=\n📊|\n💡|\n⚠️|\n🛠️|\n✨|\n💪|\n🚀|\nGộp|$)/s);
+        const records = [];
+        for (let r = 1; r < csvRows.length; r++) {
+            const row = csvRows[r];
+            const code = cell(row, iCode);
+            const title = cell(row, iTitle);
+            if (!code || !title) continue;
 
-        const title = titleM ? titleM[1].trim() : '';
-        const code = codeM ? codeM[1].trim() : `GS-LIVE-${idx}`;
-        const author = authorM && authorM[1].trim() !== '*empty*' ? authorM[1].trim() : 'Google Sheet Trực Tuyến';
-        const unit = unitM && unitM[1].trim() !== '*empty*' ? unitM[1].trim() : 'Hệ thống mới';
-        const sentDate = dateM && dateM[1].trim() !== '*empty*' ? dateM[1].trim() : '';
+            const sentDate = cell(row, iDate);
+            const yearM = sentDate.match(/20\d{2}/);
+            const year = yearM ? parseInt(yearM[0], 10) : 2026;
+            const noteText = cell(row, iNote);
+            const parsedTags = parseHashtagsJS(noteText);
+            const rwVnd = parseVndJS(cell(row, iRw));
+            const valVnd = parseVndJS(cell(row, iVal));
 
-        const statusQuo = statusM ? statusM[1].trim() : '';
-        const solution = solM ? solM[1].trim() : '';
-        const benefits = benM ? benM[1].trim() : '';
-        const resources = resM ? resM[1].trim() : '';
-
-        const valStr = valM ? valM[1].trim() : '';
-        const rwStr = rwM ? rwM[1].trim() : '';
-        const valNum = valStr.replace(/[^\d]/g, '');
-        const rwNum = rwStr.replace(/[^\d]/g, '');
-        const giaTriLamLoiVnd = valNum ? parseFloat(valNum) : null;
-        const tienThuongVnd = rwNum ? parseFloat(rwNum) : null;
-
-        const status = sysM && sysM[1].trim() !== '*empty*' ? sysM[1].trim() : 'Đề nghị mới';
-        const tkStatus = tkM && tkM[1].trim() !== '*empty*' ? tkM[1].trim() : '';
-        const dtStatus = dtM && dtM[1].trim() !== '*empty*' ? dtM[1].trim() : '';
-
-        if (title) {
             records.push({
                 ma_kaizen: code,
-                nam: 2026,
+                nam: year,
                 ten_y_tuong: title,
-                don_vi: unit,
-                nguoi_de_xuat: author,
+                don_vi: cell(row, iUnit) || 'Hệ thống mới',
+                nguoi_de_xuat: cell(row, iAuthor) || 'Google Sheet Trực Tuyến',
                 ngay_gui: sentDate,
-                thuc_trang: statusQuo,
-                giai_phap: solution,
-                danh_gia_hieu_qua: benefits,
-                nguon_luc: resources,
-                gia_tri_lam_loi_vnd: giaTriLamLoiVnd,
-                tien_thuong_vnd: tienThuongVnd,
-                tinh_trang_khen_thuong: tienThuongVnd ? 'Đã khen thưởng' : '',
-                trang_thai: status,
-                trang_thai_trien_khai: tkStatus,
-                trang_thai_duy_tri: dtStatus,
-                phan_loai: 'Live Google Sheet'
+                thuc_trang: cell(row, iStatusQuo),
+                giai_phap: cell(row, iSolution),
+                danh_gia_hieu_qua: cell(row, iBenefit),
+                nguon_luc: cell(row, iResource),
+                co_hoi_nhan_rong: cell(row, iExpand),
+                gia_tri_lam_loi_vnd: valVnd,
+                tien_thuong_vnd: rwVnd,
+                tinh_trang_khen_thuong: cell(row, iRewardSt) || (rwVnd ? 'Đã khen thưởng' : ''),
+                trang_thai: cell(row, iStatus) || 'Đề nghị mới',
+                trang_thai_trien_khai: cell(row, iTk),
+                trang_thai_duy_tri: cell(row, iDt),
+                hashtags: parsedTags.all.join(' '),
+                hashtags_list: parsedTags.all,
+                phan_loai: 'Google Sheet Kaizen'
             });
         }
-    });
+        return records;
+    }
 
-    return records;
+    return [];
 }
 
 function updateUIStats() {
@@ -352,17 +479,20 @@ function loadSample(type) {
 ⚠️ Hiện trạng và vấn đề: Khi cẩu trục xoay vận hành trong phân xưởng Đúc, máng điện thường xuyên bị va chạm dẫn đến rách hỏng máng điện, chập cháy điện gây mất an toàn và dừng máy sửa chữa.
 🛠️ Giải pháp: Thiết kế và lắp đặt thanh chắn sắt bảo vệ cố định dọc hành trình cẩu trục xoay để ngăn va chạm trực tiếp với máng điện.
 ✨ Tính lợi ích: Triệt tiêu 100% rủi ro va chạm rách máng điện, tăng an toàn lao động và tiết kiệm chi phí sửa chữa.
-💪 Nguồn lực: Tận dụng sắt phế liệu sẵn có trong phân xưởng + 2h công thợ.`;
+💪 Nguồn lực: Tận dụng sắt phế liệu sẵn có trong phân xưởng + 2h công thợ.
+HASHTAG: #AnToan #RuiRoAnToan #CauTruc #PXDuc1 #CheChanBaoVe #DeXuat`;
     } else if (type === 2) {
         textarea.value = `💡 Tên ý tưởng: Chế tạo máy mài tự động lưỡi cưa đĩa và lưỡi cưa vòng
 ⚠️ Hiện trạng và vấn đề: Việc mài răng cưa lưỡi cưa hiện nay công nhân thực hiện hoàn toàn bằng tay, thời gian mài lâu, rủi ro mất an toàn trượt tay đứt tay và các răng mài không đồng đều.
 🛠️ Giải pháp: Thiết kế và chế tạo đồ gá kết hợp motor mài răng cưa tự động giúp mài chính xác và an toàn.
-✨ Tính lợi ích: Tăng tuổi thọ lưỡi cưa lên 4-5 lần tái sử dụng, tiết kiệm chi phí mua lưỡi mới.`;
+✨ Tính lợi ích: Tăng tuổi thọ lưỡi cưa lên 4-5 lần tái sử dụng, tiết kiệm chi phí mua lưỡi mới.
+HASHTAG: #NangSuat #AnToan #MayMai #PXHoanThien #CheTaoDoGa #DeXuat`;
     } else if (type === 3) {
         textarea.value = `💡 Tên ý tưởng: Ứng dụng hệ thống thị giác máy tính AI tự động quét khuyết tật bề mặt sản phẩm đúc trên băng tải
 ⚠️ Hiện trạng và vấn đề: Công tác kiểm tra lỗi rỗ khí, nứt bề mặt sản phẩm đúc tại khu vực QC thực hiện bằng mắt thường dễ gây bỏ sót phế phẩm giao cho khách hàng.
 🛠️ Giải pháp: Lắp đặt Camera IP độ phân giải cao kết hợp mô hình AI Deep Learning YOLO để phát hiện và cảnh báo tự động sản phẩm lỗi trên băng tải chuyền.
-✨ Tính lợi ích: Nâng cao độ chính xác kiểm tra lên 99.8%, tự động hóa công đoạn kiểm tra QC.`;
+✨ Tính lợi ích: Nâng cao độ chính xác kiểm tra lên 99.8%, tự động hóa công đoạn kiểm tra QC.
+HASHTAG: #ChatLuong #LoiChatLuong #BangTai #PhongKSCL #UngDungAI #DeXuat`;
     }
 }
 
@@ -502,27 +632,31 @@ async function handleGeminiEvaluate(e) {
         const vectorResult = evaluateClientSide(contentText, topK);
         const candidates = vectorResult.matched_kaizens || [];
 
-        // Step 2: Format prompt for Gemini LLM
+        // Step 2: Format prompt for Gemini LLM (including hashtags for higher semantic precision)
+        const inputTagsStr = (vectorResult.input_hashtags || []).join(' ') || 'Không có (văn bản thuần)';
         let candText = "";
         candidates.forEach((c, idx) => {
-            candText += `\n${idx+1}. Mã Kaizen: [${c.ma_kaizen}] | Năm: ${c.nam} | Tác giả: ${c.nguoi_de_xuat} (${c.don_vi || 'VICO'})\n   Tên ý tưởng: ${c.ten_y_tuong}\n   Thực trạng: ${c.thuc_trang || 'N/A'}\n   Giải pháp: ${c.giai_phap || 'N/A'}\n   Thưởng gốc: ${c.tien_thuong_vnd ? formatVND(c.tien_thuong_vnd) : 'Theo quy chế VICO'}\n`;
+            const tagsStr = c.hashtags || 'Chưa gắn hashtag';
+            const matchedTagsStr = (c.matched_hashtags || []).join(' ') || 'Không';
+            candText += `\n${idx+1}. Mã Kaizen: [${c.ma_kaizen}] | Năm: ${c.nam} | Tác giả: ${c.nguoi_de_xuat} (${c.don_vi || 'VICO'})\n   Hashtags: ${tagsStr} | Hashtag kỹ thuật khớp: ${matchedTagsStr}\n   Tên ý tưởng: ${c.ten_y_tuong}\n   Thực trạng: ${c.thuc_trang || 'N/A'}\n   Giải pháp: ${c.giai_phap || 'N/A'}\n   Thưởng gốc: ${c.tien_thuong_vnd ? formatVND(c.tien_thuong_vnd) : 'Theo quy chế VICO'}\n`;
         });
 
         const promptText = `Bạn là Chuyên gia Cao cấp Đánh giá Cải tiến (Senior Kaizen Specialist) của Công ty VICO.
-Nhiệm vụ của bạn là đọc hiểu bản chất kỹ thuật, thực trạng và giải pháp của đề tài mới, sau đó đối chiếu ngữ nghĩa sâu với danh sách các đề tài đã có trong CSDL VICO bên dưới.
+Nhiệm vụ của bạn là đọc hiểu bản chất kỹ thuật, thực trạng, giải pháp và bộ Hashtag phân loại của đề tài mới, sau đó đối chiếu ngữ nghĩa sâu với danh sách các đề tài đã có trong CSDL VICO bên dưới.
 
 NỘI DUNG ĐỀ TÀI CẢI TIẾN MỚI CẦN ĐÁNH GIÁ:
 """
 ${contentText}
 """
+HASHTAG NHẬN DIỆN TỪ BÀI MỚI: ${inputTagsStr}
 
 DANH SÁCH ${candidates.length} ĐỀ TÀI LỊCH SỬ CÓ KHẢ NĂNG TƯƠNG ĐỒNG CAO NHẤT TRONG CSDL VICO:
 ${candText}
 
-QUY TẮC ĐÁNH GIÁ & KHEN THƯỞNG CỦA VICO:
-1. Trùng lặp hoàn toàn (>= 70%): Phân loại "🔴 TRÙNG LẮP HOÀN TOÀN" (Mức thưởng: 0 VNĐ - Bác bỏ).
-2. Giải pháp mở rộng/nhân rộng (35% - 69%): Phân loại "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)" (Mức thưởng = 50% mức thưởng gốc).
-3. Ý tưởng mới độc lập (< 35%): Phân loại "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)".
+QUY TẮC ĐÁNH GIÁ & KHEN THƯỞNG CỦA VICO (CHÚ Ý PHÂN BIỆT NHỜ ĐỐI TƯỢNG + GIẢI PHÁP + ĐƠN VỊ):
+1. Trùng lặp hoàn toàn (>= 70%): Cùng đối tượng/thiết bị, cùng cơ chế giải pháp và cùng phạm vi/đơn vị → Phân loại "🔴 TRÙNG LẮP HOÀN TOÀN" (Mức thưởng: 0 VNĐ - Bác bỏ).
+2. Giải pháp mở rộng/nhân rộng (35% - 69%): Cùng nguyên lý/cơ chế giải pháp nhưng áp dụng sang máy khác, sản phẩm khác hoặc đơn vị khác → Phân loại "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)" (Mức thưởng = 50% mức thưởng gốc).
+3. Ý tưởng mới độc lập (< 35%): Không dựa trên giải pháp tương tự (các hashtag chung như #NangSuat, #Muda, #DaApDung, #PXHoanThien KHÔNG phải bằng chứng trùng lặp) → Phân loại "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)".
 
 YÊU CẦU TRẢ VỀ:
 Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown code block hay text thừa) theo đúng cấu trúc:
@@ -577,6 +711,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
             max_similarity_pct: parsedResult.max_similarity_pct || vectorResult.max_similarity_pct,
             risk_level: parsedResult.risk_level || vectorResult.risk_level,
             risk_code: parsedResult.risk_code || vectorResult.risk_code,
+            input_hashtags: vectorResult.input_hashtags || [],
+            input_tech_hashtags: vectorResult.input_tech_hashtags || [],
             reward_policy: `🧠 [KẾT QUẢ ĐÁNH GIÁ CHUYÊN SÂU BỞI GEMINI AI (${usedModel || 'LLM'})]\n\n` + parsedResult.reward_policy,
             matched_kaizens: mergedMatches
         };
@@ -1248,11 +1384,13 @@ function isEligibleForEvaluation(rec) {
     return true;
 }
 
-// Client-side TF-IDF / N-gram Similarity Engine for Static GitHub Pages
+// Client-side Hybrid Text N-gram + Technical Hashtag Similarity Engine (Static GitHub Pages)
 function evaluateClientSide(inputStr, topK = 5) {
+    const t0 = performance.now();
+
     function cleanText(txt) {
         if (!txt) return "";
-        return txt.toLowerCase()
+        return txt.replace(/#[A-Za-z0-9_]+/g, ' ').toLowerCase()
             .replace(/[^\w\sàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/g, ' ')
             .replace(/\s+/g, ' ').trim();
     }
@@ -1268,6 +1406,16 @@ function evaluateClientSide(inputStr, topK = 5) {
         return ngrams;
     }
 
+    function getAsciiNGrams(txt) {
+        const words = stripAccentsJS(txt).split(' ').filter(w => w.length > 1);
+        const ngrams = new Set();
+        for (let i = 0; i < words.length; i++) {
+            ngrams.add(words[i]);
+            if (i < words.length - 1) ngrams.add(words[i] + ' ' + words[i+1]);
+        }
+        return ngrams;
+    }
+
     function jaccardSimilarity(setA, setB) {
         if (setA.size === 0 || setB.size === 0) return 0;
         let intersection = 0;
@@ -1278,15 +1426,92 @@ function evaluateClientSide(inputStr, topK = 5) {
 
     const eligibleRecords = allKaizensCache.filter(isEligibleForEvaluation);
     const inputNGrams = getNGrams(inputStr);
-    const scored = eligibleRecords.map(rec => {
+    const inputParsedTags = parseHashtagsJS(inputStr);
+    const inputTechLower = new Set(inputParsedTags.tech.map(t => t.toLowerCase()));
+    const inputUnitLower = new Set(inputParsedTags.unit.map(t => t.toLowerCase()));
+    const inputAsciiBody = stripAccentsJS(inputStr.replace(/#[A-Za-z0-9_]+/g, ' '));
+    const inputTagConceptText = [
+        inputAsciiBody,
+        ...inputParsedTags.tech.map(t => splitCamelCaseTagJS(t))
+    ].join(' ');
+    const inputAsciiNGrams = getAsciiNGrams(inputTagConceptText);
+
+    // Exclude self-match if an existing code is pasted inside the input
+    const inputLower = inputStr.toLowerCase();
+
+    const scored = [];
+    eligibleRecords.forEach(rec => {
+        const recCodeLower = String(rec.ma_kaizen || '').trim().toLowerCase();
+        if (recCodeLower && recCodeLower.length > 3 && inputLower.includes(recCodeLower)) {
+            return;
+        }
+
         const recText = `${rec.ten_y_tuong || ''} ${rec.ten_y_tuong || ''} ${rec.giai_phap || ''} ${rec.giai_phap || ''} ${rec.thuc_trang || ''}`;
         const recNGrams = getNGrams(recText);
-        const sim = jaccardSimilarity(inputNGrams, recNGrams);
-        
-        const solNGrams = getNGrams(rec.giai_phap || '');
-        const solSim = jaccardSimilarity(inputNGrams, solNGrams);
+        const textSim = Math.min(0.999, jaccardSimilarity(inputNGrams, recNGrams) * 2.2);
 
-        return {
+        const solNGrams = getNGrams(rec.giai_phap || '');
+        const solSim = Math.min(0.999, jaccardSimilarity(inputNGrams, solNGrams) * 2.0);
+
+        const recParsedTags = parseHashtagsJS(rec.hashtags || '');
+        const recTechMap = new Map(recParsedTags.tech.map(t => [t.toLowerCase(), t]));
+        const recUnitSet = new Set(recParsedTags.unit.map(t => t.toLowerCase()));
+
+        // Technical hashtag exact + CamelCase concept matching
+        const matchedTechTags = [];
+        let exactTagSim = 0;
+        if (inputTechLower.size > 0 && recTechMap.size > 0) {
+            let commonCount = 0;
+            inputTechLower.forEach(k => {
+                if (recTechMap.has(k)) {
+                    matchedTechTags.push(recTechMap.get(k));
+                    commonCount++;
+                }
+            });
+            const unionCount = new Set([...inputTechLower, ...recTechMap.keys()]).size;
+            exactTagSim = unionCount > 0 ? (commonCount / unionCount) : 0;
+        }
+
+        if (matchedTechTags.length === 0 && recTechMap.size > 0) {
+            recTechMap.forEach((origTag) => {
+                const phrase = splitCamelCaseTagJS(origTag);
+                if (phrase.length >= 5 && inputAsciiBody.includes(phrase)) {
+                    matchedTechTags.push(origTag);
+                }
+            });
+        }
+
+        let tagConceptSim = 0;
+        if (recParsedTags.tech.length > 0) {
+            const recTagPhraseText = recParsedTags.tech.map(t => splitCamelCaseTagJS(t)).join(' ');
+            const recTagNGrams = getAsciiNGrams(recTagPhraseText);
+            if (recTagNGrams.size > 0) {
+                let hits = 0;
+                recTagNGrams.forEach(ng => { if (inputAsciiNGrams.has(ng)) hits++; });
+                tagConceptSim = Math.min(0.95, hits / Math.max(recTagNGrams.size, 2));
+            }
+        }
+
+        const tagSim = Math.max(exactTagSim, tagConceptSim);
+        let finalSim = textSim;
+        if (recTechMap.size > 0) {
+            if (inputTechLower.size > 0) {
+                let blended = 0.60 * textSim + 0.40 * tagSim;
+                if (matchedTechTags.length >= 2) blended = Math.min(0.99, blended + 0.08);
+                finalSim = Math.max(blended, textSim * 0.92);
+            } else {
+                let blended = 0.78 * textSim + 0.22 * tagSim;
+                if (matchedTechTags.length > 0) blended = Math.min(0.99, blended + 0.05 * Math.min(matchedTechTags.length, 2));
+                finalSim = Math.max(blended, textSim);
+            }
+        }
+
+        let sameUnit = null;
+        if (inputUnitLower.size > 0 && recUnitSet.size > 0) {
+            sameUnit = [...inputUnitLower].some(u => recUnitSet.has(u));
+        }
+
+        scored.push({
             ma_kaizen: rec.ma_kaizen,
             nam: rec.nam || 2026,
             ten_y_tuong: rec.ten_y_tuong,
@@ -1303,9 +1528,15 @@ function evaluateClientSide(inputStr, topK = 5) {
             trang_thai_trien_khai: rec.trang_thai_trien_khai,
             trang_thai_duy_tri: rec.trang_thai_duy_tri,
             ngay_gui: rec.ngay_gui,
-            overall_similarity_pct: Math.min(99.9, Math.round(sim * 220 * 10) / 10),
-            solution_similarity_pct: Math.min(99.9, Math.round(solSim * 200 * 10) / 10)
-        };
+            hashtags: rec.hashtags || '',
+            hashtags_list: recParsedTags.all,
+            matched_hashtags: matchedTechTags,
+            same_unit: sameUnit,
+            overall_similarity_pct: Math.min(99.9, Math.round(finalSim * 1000) / 10),
+            text_similarity_pct: Math.min(99.9, Math.round(textSim * 1000) / 10),
+            tag_similarity_pct: Math.min(99.9, Math.round(tagSim * 1000) / 10),
+            solution_similarity_pct: Math.min(99.9, Math.round(solSim * 1000) / 10)
+        });
     });
 
     scored.sort((a, b) => b.overall_similarity_pct - a.overall_similarity_pct);
@@ -1325,12 +1556,15 @@ function evaluateClientSide(inputStr, topK = 5) {
     }
 
     const relatedCount = matches.filter(m => m.overall_similarity_pct > 3.0).length;
-    const countNotice = `🔍 Tìm thấy ${relatedCount} đề tài cải tiến có nội dung/từ khóa liên quan trong CSDL hệ thống.`;
+    const tagNotice = (topMatch && topMatch.matched_hashtags && topMatch.matched_hashtags.length > 0)
+        ? ` | Khớp hashtag kỹ thuật: ${topMatch.matched_hashtags.join(' ')}`
+        : '';
+    const countNotice = `🔍 Tìm thấy ${relatedCount} đề tài cải tiến có nội dung/hashtag liên quan trong CSDL hệ thống${tagNotice}.`;
 
     if (maxScore >= 70) {
         risk_level = "🔴 TRÙNG LẮP HOÀN TOÀN";
         risk_code = "HIGH_DUPLICATE";
-        reward_policy = `${countNotice}\n\n⛔ KHÔNG ĐỦ ĐIỀU KIỆN KHEN THƯẢNG (Mức thưởng: 0 VNĐ): Đề tài trùng lặp hoàn toàn (tương đồng ${maxScore}%) với Kaizen gốc [${topMatch.ma_kaizen}].`;
+        reward_policy = `${countNotice}\n\n⛔ KHÔNG ĐỦ ĐIỀU KIỆN KHEN THƯỞNG (Mức thưởng: 0 VNĐ): Đề tài trùng lặp hoàn toàn (tương đồng ${maxScore}%) với Kaizen gốc [${topMatch.ma_kaizen}].`;
         recommendation = `Ý tưởng trùng lặp hoàn toàn với Kaizen mã [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}). Ban Cải Tiến bác bỏ hoặc ghi nhận duy trì.`;
     } else if (maxScore >= 35) {
         risk_level = "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)";
@@ -1340,7 +1574,7 @@ function evaluateClientSide(inputStr, topK = 5) {
     } else {
         risk_level = "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)";
         risk_code = "NEW_IDEA";
-        reward_policy = `${countNotice}\n\n✅ ĐỦ ĐIỀU KIỆN KHEN THƯẢNG 100%: Ý tưởng cải tiến mới độc lập, chưa từng có giải pháp tương tự trong CSDL công ty. Đủ điều kiện hưởng 100% mức thưởng tối đa.`;
+        reward_policy = `${countNotice}\n\n✅ ĐỦ ĐIỀU KIỆN KHEN THƯỞNG 100%: Ý tưởng cải tiến mới độc lập, chưa từng có giải pháp tương tự trong CSDL công ty. Đủ điều kiện hưởng 100% mức thưởng tối đa.`;
         recommendation = "Ý tưởng chưa ghi nhận trùng lặp hoặc tương tự trong CSDL công ty. Đủ điều kiện đánh giá khen thưởng mức tối đa (100%).";
     }
 
@@ -1349,6 +1583,9 @@ function evaluateClientSide(inputStr, topK = 5) {
         risk_code,
         max_similarity_pct: maxScore,
         related_count: relatedCount,
+        input_hashtags: inputParsedTags.all,
+        input_tech_hashtags: inputParsedTags.tech,
+        elapsed_ms: Math.round((performance.now() - t0) * 10) / 10,
         reward_policy,
         recommendation,
         matched_kaizens: matches
@@ -1385,7 +1622,25 @@ function renderEvaluationResult(data, contentText) {
 
     const snippet = contentText.length > 100 ? contentText.substring(0, 100) + "..." : contentText;
     setElementText("res-idea-title", `Nội dung: "${snippet}"`);
-    
+
+    // Show detected hashtags & speed badge in summary card
+    const inputTagsBar = document.getElementById("res-input-tags");
+    if (inputTagsBar) {
+        const inputTags = data.input_hashtags || parseHashtagsJS(contentText).all;
+        const speedHtml = data.elapsed_ms !== undefined
+            ? `<span class="speed-chip"><i class="fa-solid fa-gauge-high"></i> ${data.elapsed_ms} ms</span>`
+            : '';
+        if (inputTags.length > 0 || speedHtml) {
+            const tagsHtml = inputTags.length > 0
+                ? `<span class="input-tags-label"><i class="fa-solid fa-hashtag"></i> Tag nhận diện:</span> ${renderHashtagPillsHTML(inputTags, [], false, 8)}`
+                : '';
+            inputTagsBar.innerHTML = `${speedHtml} ${tagsHtml}`;
+            inputTagsBar.classList.remove("hidden");
+        } else {
+            inputTagsBar.classList.add("hidden");
+        }
+    }
+
     // Parse policy text to preserve line breaks
     const policyElem = document.getElementById("res-policy-text");
     if (policyElem) {
@@ -1395,6 +1650,7 @@ function renderEvaluationResult(data, contentText) {
     const listElem = document.getElementById("res-matched-list");
     if (listElem) {
         listElem.innerHTML = "";
+        lastMatchedKaizensMap = {};
 
         if (!data.matched_kaizens || data.matched_kaizens.length === 0) {
             listElem.innerHTML = "<p>Không tìm thấy giải pháp tương tự nào trong CSDL.</p>";
@@ -1402,6 +1658,8 @@ function renderEvaluationResult(data, contentText) {
         }
 
         data.matched_kaizens.forEach((m, idx) => {
+            lastMatchedKaizensMap[m.ma_kaizen] = m;
+
             const origRewardFmt = formatVND(m.tien_thuong_vnd);
             const isCompleted = (m.trang_thai || '').includes('Hoàn thành') || (m.trang_thai || '').includes('A3') || (m.trang_thai || '').includes('triển khai') || (m.trang_thai || '').includes('Duy trì');
 
@@ -1423,6 +1681,13 @@ function renderEvaluationResult(data, contentText) {
                 </div>
             ` : '';
 
+            const tagPillsHtml = renderHashtagPillsHTML(m.hashtags_list || m.hashtags || '', m.matched_hashtags || [], false, 8);
+            const hashtagsRowHtml = tagPillsHtml ? `<div class="hashtag-list">${tagPillsHtml}</div>` : '';
+            const scoreBreakdown = [
+                m.solution_similarity_pct !== undefined ? `Giải pháp: ${m.solution_similarity_pct}%` : '',
+                m.tag_similarity_pct > 0 ? `Hashtag: ${m.tag_similarity_pct}%` : ''
+            ].filter(Boolean).join(' · ');
+
             const card = document.createElement("div");
             card.className = "match-item match-item-clickable";
             card.onclick = () => openDetailModal(m.ma_kaizen);
@@ -1430,7 +1695,7 @@ function renderEvaluationResult(data, contentText) {
             card.innerHTML = `
                 <div class="match-item-header">
                     <span class="match-code">${m.ma_kaizen}</span>
-                    <span class="match-scores">Tương đồng: ${m.overall_similarity_pct}% ${m.solution_similarity_pct !== undefined ? `(Giải pháp: ${m.solution_similarity_pct}%)` : ''}</span>
+                    <span class="match-scores">Tương đồng: ${m.overall_similarity_pct}% ${scoreBreakdown ? `(${scoreBreakdown})` : ''}</span>
                 </div>
                 <div class="match-title">${idx + 1}. ${m.ten_y_tuong}</div>
                 <div class="match-meta">
@@ -1438,6 +1703,7 @@ function renderEvaluationResult(data, contentText) {
                     <i class="fa-solid fa-calendar"></i> ${dateStr} | 
                     <span class="reward-badge">${rewardTag}</span>
                 </div>
+                ${hashtagsRowHtml}
                 <div class="match-details">
                     <strong>Giải pháp gốc trong CSDL:</strong> ${m.giai_phap || 'N/A'}<br>
                     <strong>Thực trạng gốc:</strong> ${m.thuc_trang || 'N/A'}
@@ -1461,6 +1727,68 @@ function resetForm() {
     if (resElem) resElem.classList.add("hidden");
 }
 
+// Top Technical Hashtags Bar (Tab 2)
+async function fetchTopHashtags() {
+    try {
+        const res = await fetch("/api/hashtags?limit=16");
+        if (!res.ok) return;
+        const data = await res.json();
+        renderTopHashtagsBar(data.hashtags || []);
+    } catch (e) {}
+}
+
+function renderTopHashtagsFromCache() {
+    const counts = new Map();
+    const displayMap = new Map();
+    allKaizensCache.forEach(k => {
+        const parsed = parseHashtagsJS(k.hashtags || '');
+        parsed.tech.forEach(t => {
+            const low = t.toLowerCase();
+            counts.set(low, (counts.get(low) || 0) + 1);
+            if (!displayMap.has(low)) displayMap.set(low, t);
+        });
+    });
+    const topTags = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 16)
+        .map(([low, count]) => ({ tag: displayMap.get(low), count }));
+    renderTopHashtagsBar(topTags);
+}
+
+function renderTopHashtagsBar(tags) {
+    const bar = document.getElementById("db-hashtag-bar");
+    if (!bar) return;
+    if (!tags || tags.length === 0) {
+        bar.innerHTML = "";
+        return;
+    }
+
+    const activeLow = (activeHashtagFilter || "").toLowerCase();
+    let html = `<span class="db-hashtag-bar-label"><i class="fa-solid fa-hashtag"></i> Lọc nhanh nhóm kỹ thuật:</span>`;
+    if (activeHashtagFilter) {
+        html += `<button type="button" class="db-tag-chip active" onclick="filterByHashtag('')">✕ Bỏ lọc ${escapeHtml(activeHashtagFilter)}</button>`;
+    }
+    tags.forEach(item => {
+        const isActive = activeLow && item.tag.toLowerCase() === activeLow;
+        html += `<button type="button" class="db-tag-chip ${isActive ? 'active' : ''}" onclick="filterByHashtag('${escapeHtml(item.tag)}')">${escapeHtml(item.tag)} <span class="tag-cnt">${item.count}</span></button>`;
+    });
+    bar.innerHTML = html;
+}
+
+function filterByHashtag(tag) {
+    if (!tag || activeHashtagFilter.toLowerCase() === tag.toLowerCase()) {
+        activeHashtagFilter = "";
+    } else {
+        activeHashtagFilter = tag;
+    }
+    if (isLocalServer) {
+        fetchTopHashtags();
+    } else {
+        renderTopHashtagsFromCache();
+    }
+    fetchDatabase(1);
+}
+
 // Fetch / Filter Database (Tab 2)
 async function fetchDatabase(page = 1) {
     if (!isLocalServer) {
@@ -1475,7 +1803,7 @@ async function fetchDatabase(page = 1) {
     const status = statusSelect ? statusSelect.value : "";
 
     try {
-        const url = `/api/kaizens?q=${encodeURIComponent(q)}&status=${encodeURIComponent(status)}&page=${page}&limit=15`;
+        const url = `/api/kaizens?q=${encodeURIComponent(q)}&status=${encodeURIComponent(status)}&tag=${encodeURIComponent(activeHashtagFilter)}&page=${page}&limit=15`;
         const res = await fetch(url);
         const data = await res.json();
 
@@ -1496,11 +1824,13 @@ function renderStaticTable(page = 1) {
     const q = qInput ? qInput.value.trim().toLowerCase() : "";
     const statusSelect = document.getElementById("db-filter-status");
     const status = statusSelect ? statusSelect.value : "";
+    const tagLow = (activeHashtagFilter || "").toLowerCase();
 
     let filtered = allKaizensCache.filter(k => {
         if (status && k.trang_thai !== status) return false;
+        if (tagLow && !(k.hashtags || '').toLowerCase().includes(tagLow)) return false;
         if (q) {
-            const combined = `${k.ma_kaizen} ${k.ten_y_tuong} ${k.thuc_trang} ${k.giai_phap} ${k.nguoi_de_xuat}`.toLowerCase();
+            const combined = `${k.ma_kaizen} ${k.ten_y_tuong} ${k.thuc_trang} ${k.giai_phap} ${k.nguoi_de_xuat} ${k.don_vi} ${k.hashtags || ''}`.toLowerCase();
             return combined.includes(q);
         }
         return true;
@@ -1530,12 +1860,14 @@ function renderTable(kaizens) {
     kaizens.forEach(k => {
         const rwFmt = formatVND(k.tien_thuong_vnd);
         const rwDisplay = rwFmt ? `<span class="reward-pill">${rwFmt}</span>` : `<span class="reward-pill-none">Theo quy chế</span>`;
+        const tagPills = renderHashtagPillsHTML(k.hashtags_list || k.hashtags || '', activeHashtagFilter ? [activeHashtagFilter] : [], true, 6);
+        const tagsBlock = tagPills ? `<div class="table-hashtags">${tagPills}</div>` : '';
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
             <td><strong style="color: #60a5fa;">${k.ma_kaizen}</strong></td>
             <td>${k.nam || ''}</td>
-            <td><strong>${k.ten_y_tuong}</strong></td>
+            <td><strong>${k.ten_y_tuong}</strong>${tagsBlock}</td>
             <td>${k.nguoi_de_xuat || '-'}</td>
             <td>${rwDisplay}</td>
             <td>
@@ -1591,7 +1923,7 @@ function debounceSearch() {
 }
 
 function openDetailModal(maKaizen) {
-    const k = allKaizensCache.find(item => item.ma_kaizen === maKaizen);
+    const k = allKaizensCache.find(item => item.ma_kaizen === maKaizen) || lastMatchedKaizensMap[maKaizen];
     if (!k) return;
 
     setElementText("modal-code", `MÃ KAIZEN: ${k.ma_kaizen} - ${k.ten_y_tuong}`);
@@ -1600,13 +1932,15 @@ function openDetailModal(maKaizen) {
 
     const rwFmt = formatVND(k.tien_thuong_vnd) || 'Theo quy định VICO';
     const profitFmt = formatVND(k.gia_tri_lam_loi_vnd) || 'Chưa định lượng';
+    const modalTagsHtml = renderHashtagPillsHTML(k.hashtags_list || k.hashtags || '', k.matched_hashtags || [], false, 15);
 
     body.innerHTML = `
-        <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; color: #94a3b8; font-size: 13px;">
+        <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; color: #94a3b8; font-size: 13px;">
             <span><i class="fa-solid fa-user" style="color: #60a5fa;"></i> <strong>Tác giả / Người đề xuất:</strong> ${k.nguoi_de_xuat || 'Hệ thống'}</span>
             ${k.don_vi ? `<span><i class="fa-solid fa-building" style="color: #60a5fa;"></i> <strong>Đơn vị:</strong> ${k.don_vi}</span>` : ''}
             <span><i class="fa-solid fa-calendar" style="color: #60a5fa;"></i> <strong>Năm:</strong> ${k.nam || '2026'}${k.ngay_gui ? ` (${k.ngay_gui})` : ''}</span>
         </div>
+        ${modalTagsHtml ? `<div class="hashtag-list" style="margin-bottom: 14px;">${modalTagsHtml}</div>` : ''}
 
         <div style="background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); padding: 14px 18px; border-radius: 8px; margin-bottom: 14px;">
             <h4 style="color: #60a5fa; margin-bottom: 8px;"><i class="fa-solid fa-square-poll-vertical"></i> 📊 Trạng Thái Đánh Giá & Triển Khai (TĐV):</h4>
@@ -1659,10 +1993,12 @@ async function syncGoogleSheet() {
             const data = await res.json();
             alert(data.message || "Đã đồng bộ Google Sheet thành công!");
             fetchStats();
+            fetchTopHashtags();
             fetchDatabase(1);
         } else {
             await fetchLiveGoogleSheetUpdates();
             updateUIStats();
+            renderTopHashtagsFromCache();
             renderStaticTable(1);
             alert("Đã đồng bộ trực tuyến dữ liệu mới nhất từ Google Sheet!");
         }
