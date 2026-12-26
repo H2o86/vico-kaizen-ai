@@ -77,7 +77,9 @@ def parse_hashtags(text):
 class KaizenDuplicateChecker:
     def __init__(self, db_path='kaizen_database.db'):
         self.db_path = db_path
+        self.all_records = []
         self.records = []
+        self.indexes = {}
         self.vectorizer = None
         self.tfidf_matrix = None
         self.tag_vectorizer = None
@@ -113,7 +115,7 @@ class KaizenDuplicateChecker:
         rows = cursor.fetchall()
         conn.close()
 
-        self.records = []
+        self.all_records = []
         for r in rows:
             raw_hashtags = r[15] or ''
             all_tags, tech_tags, unit_tags = parse_hashtags(raw_hashtags)
@@ -142,13 +144,16 @@ class KaizenDuplicateChecker:
                 'trang_thai_trien_khai': r[17] or '',
                 'trang_thai_duy_tri': r[18] or ''
             }
-            if self._is_eligible_for_evaluation(rec):
-                self.records.append(rec)
+            rec['is_eligible'] = self._is_eligible_for_evaluation(rec)
+            self.all_records.append(rec)
 
+        self.records = [r for r in self.all_records if r['is_eligible']]
+        tagged_all = sum(1 for r in self.all_records if r['tech_hashtags'])
         tagged_eligible = sum(1 for r in self.records if r['tech_hashtags'])
         print(
-            f"[KaizenDuplicateChecker] Loaded {len(rows)} total records, indexed "
-            f"{len(self.records)} eligible benchmark records ({tagged_eligible} with technical hashtags)."
+            f"[KaizenDuplicateChecker] Loaded {len(self.all_records)} total records "
+            f"({tagged_all} with technical hashtags), indexed {len(self.records)} eligible benchmark records "
+            f"({tagged_eligible} with technical hashtags)."
         )
 
     def _is_eligible_for_evaluation(self, rec):
@@ -186,33 +191,42 @@ class KaizenDuplicateChecker:
         text = re.sub(r'\s+', ' ', text).strip()
         return text
 
-    def train_vectorizer(self):
-        """Build dual TF-IDF matrices (Vietnamese text + CamelCase-expanded technical hashtags) and tag inverted index."""
-        if not self.records:
-            return
+    def _build_index(self, records):
+        """Build dual TF-IDF matrices (Vietnamese text + CamelCase-expanded technical hashtags) for a record list."""
+        index_data = {
+            'records': records,
+            'vectorizer': None,
+            'tfidf_matrix': None,
+            'tag_vectorizer': None,
+            'tag_tfidf_matrix': None,
+            'tag_idf': {},
+            'tag_inverted_index': {}
+        }
+        if not records:
+            return index_data
 
         # 1. Text TF-IDF matrix
         corpus = [
             self.preprocess_text(
                 f"{r['ten_y_tuong']} {r['ten_y_tuong']} {r['giai_phap']} {r['giai_phap']} {r['thuc_trang']} {r['don_vi']}"
             )
-            for r in self.records
+            for r in records
         ]
-        self.vectorizer = TfidfVectorizer(ngram_range=(1, 3), min_df=1)
-        self.tfidf_matrix = self.vectorizer.fit_transform(corpus)
+        vectorizer = TfidfVectorizer(ngram_range=(1, 3), min_df=1)
+        tfidf_matrix = vectorizer.fit_transform(corpus)
 
         # 2. Technical Hashtag concept TF-IDF + Inverted Index + IDF weights
         tag_corpus = []
         tag_doc_freq = Counter()
-        self.tag_inverted_index = {}
+        tag_inverted_index = {}
 
-        for idx, rec in enumerate(self.records):
+        for idx, rec in enumerate(records):
             tech_tags = rec['tech_hashtags']
             expanded_parts = []
             for tag in tech_tags:
                 low = tag.lower()
                 tag_doc_freq[low] += 1
-                self.tag_inverted_index.setdefault(low, []).append(idx)
+                tag_inverted_index.setdefault(low, []).append(idx)
                 words = split_camelcase_tag(tag)
                 # Include both exact token (without #) and CamelCase-split unaccented words
                 expanded_parts.append(low.lstrip('#'))
@@ -220,26 +234,60 @@ class KaizenDuplicateChecker:
                     expanded_parts.append(words)
             tag_corpus.append(' '.join(expanded_parts))
 
-        n_docs = len(self.records)
-        self.tag_idf = {
+        n_docs = len(records)
+        tag_idf = {
             tag_low: math.log((n_docs + 1.0) / (df + 1.0)) + 1.0
             for tag_low, df in tag_doc_freq.items()
         }
 
         if any(tag_corpus):
-            self.tag_vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=1)
-            self.tag_tfidf_matrix = self.tag_vectorizer.fit_transform(tag_corpus)
+            tag_vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=1)
+            tag_tfidf_matrix = tag_vectorizer.fit_transform(tag_corpus)
         else:
-            self.tag_vectorizer = None
-            self.tag_tfidf_matrix = None
+            tag_vectorizer = None
+            tag_tfidf_matrix = None
 
-    def evaluate_proposal(self, content_text="", top_k=5, title="", status_quo="", solution="", unit=""):
+        index_data.update({
+            'vectorizer': vectorizer,
+            'tfidf_matrix': tfidf_matrix,
+            'tag_vectorizer': tag_vectorizer,
+            'tag_tfidf_matrix': tag_tfidf_matrix,
+            'tag_idf': tag_idf,
+            'tag_inverted_index': tag_inverted_index
+        })
+        return index_data
+
+    def train_vectorizer(self):
+        """Build dual-scope indexes: 'eligible' (reward benchmark) and 'all' (every idea on system)."""
+        self.indexes = {
+            'eligible': self._build_index(self.records),
+            'all': self._build_index(self.all_records)
+        }
+        elig_idx = self.indexes['eligible']
+        self.vectorizer = elig_idx['vectorizer']
+        self.tfidf_matrix = elig_idx['tfidf_matrix']
+        self.tag_vectorizer = elig_idx['tag_vectorizer']
+        self.tag_tfidf_matrix = elig_idx['tag_tfidf_matrix']
+        self.tag_idf = elig_idx['tag_idf']
+        self.tag_inverted_index = elig_idx['tag_inverted_index']
+
+    def evaluate_proposal(self, content_text="", top_k=5, title="", status_quo="", solution="", unit="", scope="eligible"):
         """
         Evaluate a full improvement proposal text using Hybrid Text TF-IDF + Technical Hashtag Matching.
         Supports both single content_text input and legacy multi-field arguments.
+        scope: 'eligible' (completed/rewarded benchmark) or 'all' (every idea in database).
         EXCLUDES self-matching if the input contains an existing Idea Code (mã Kaizen).
         """
         t0 = time.perf_counter()
+
+        scope_key = 'all' if str(scope).strip().lower() == 'all' else 'eligible'
+        idx_data = self.indexes.get(scope_key) or self.indexes['eligible']
+        records = idx_data['records']
+        vectorizer = idx_data['vectorizer']
+        tfidf_matrix = idx_data['tfidf_matrix']
+        tag_vectorizer = idx_data['tag_vectorizer']
+        tag_tfidf_matrix = idx_data['tag_tfidf_matrix']
+        tag_idf = idx_data['tag_idf']
 
         if not content_text:
             content_text = f"{title} {status_quo} {solution} {unit}".strip()
@@ -259,32 +307,32 @@ class KaizenDuplicateChecker:
             extracted_codes.add(cm.strip().lower())
 
         content_lower = content_text.lower()
-        for r in self.records:
+        for r in records:
             mk = str(r.get('ma_kaizen') or '').strip().lower()
             if mk and len(mk) > 3 and mk in content_lower:
                 extracted_codes.add(mk)
 
         # 1. Text TF-IDF similarity
-        query_vec = self.vectorizer.transform([clean_input])
-        text_sims = cosine_similarity(query_vec, self.tfidf_matrix).flatten()
+        query_vec = vectorizer.transform([clean_input])
+        text_sims = cosine_similarity(query_vec, tfidf_matrix).flatten()
 
         # 2. Technical Hashtag concept similarity (works for both tagged and plain-text inputs)
-        if self.tag_vectorizer is not None and self.tag_tfidf_matrix is not None:
+        if tag_vectorizer is not None and tag_tfidf_matrix is not None:
             ascii_input = strip_vietnamese_accents(re.sub(r'#[A-Za-z0-9_]+', ' ', content_text))
             tag_query_parts = [ascii_input]
             for t in input_tech_tags:
                 split_words = split_camelcase_tag(t)
                 tag_query_parts.extend([t.lstrip('#').lower(), split_words, split_words])
-            tag_query_vec = self.tag_vectorizer.transform([' '.join(tag_query_parts)])
-            tag_concept_sims = cosine_similarity(tag_query_vec, self.tag_tfidf_matrix).flatten()
+            tag_query_vec = tag_vectorizer.transform([' '.join(tag_query_parts)])
+            tag_concept_sims = cosine_similarity(tag_query_vec, tag_tfidf_matrix).flatten()
         else:
-            tag_concept_sims = np.zeros(len(self.records), dtype=float)
+            tag_concept_sims = np.zeros(len(records), dtype=float)
 
         # 3. Combine text similarity + technical hashtag signal
-        default_idf = math.log((len(self.records) + 1.0) / 1.0) + 1.0
+        default_idf = math.log((len(records) + 1.0) / 1.0) + 1.0
         scored_items = []
 
-        for idx, rec in enumerate(self.records):
+        for idx, rec in enumerate(records):
             rec_code = str(rec.get('ma_kaizen') or '').strip().lower()
             if rec_code and rec_code in extracted_codes:
                 continue
@@ -301,8 +349,8 @@ class KaizenDuplicateChecker:
                 if common_keys:
                     matched_tech_tags = [rec_tech_map[k] for k in sorted(common_keys)]
                     union_keys = input_tech_lower.union(rec_tech_map.keys())
-                    num = sum(self.tag_idf.get(k, default_idf) for k in common_keys)
-                    den = sum(self.tag_idf.get(k, default_idf) for k in union_keys)
+                    num = sum(tag_idf.get(k, default_idf) for k in common_keys)
+                    den = sum(tag_idf.get(k, default_idf) for k in union_keys)
                     exact_tag_sim = (num / den) if den > 0 else 0.0
 
             # Also check if plain-text unaccented query explicitly mentions a record's CamelCase tag phrase
@@ -337,7 +385,7 @@ class KaizenDuplicateChecker:
 
         matches = []
         for final_sim, text_sim, tag_sim, idx, matched_tech_tags in scored_items[:top_k]:
-            rec = self.records[idx]
+            rec = records[idx]
 
             # Compute specific solution text similarity
             sol_clean = self.preprocess_text(rec['giai_phap'])
@@ -386,10 +434,15 @@ class KaizenDuplicateChecker:
             except Exception:
                 pass
 
+        scope_label = (
+            f"Phạm vi: Toàn bộ {len(records)} ý tưởng trên hệ thống"
+            if scope_key == 'all'
+            else f"Phạm vi: {len(records)} đề tài chuẩn xét thưởng (Hoàn thành / Thưởng > 0)"
+        )
         tag_notice = ""
         if top_match and top_match.get('matched_hashtags'):
             tag_notice = f" | Khớp hashtag kỹ thuật: {' '.join(top_match['matched_hashtags'])}"
-        count_notice = f"🔍 Tìm thấy {related_count} đề tài cải tiến có nội dung/hashtag liên quan trong CSDL hệ thống{tag_notice}."
+        count_notice = f"🔍 Tìm thấy {related_count} đề tài cải tiến có nội dung/hashtag liên quan ({scope_label}){tag_notice}."
 
         # Determine Duplicate Risk Level & Reward Policy (50% Rule)
         if max_score >= 70:
@@ -416,6 +469,8 @@ class KaizenDuplicateChecker:
             'risk_code': risk_code,
             'max_similarity_pct': max_score,
             'related_count': related_count,
+            'scope': scope_key,
+            'searched_count': len(records),
             'input_hashtags': input_all_tags,
             'input_tech_hashtags': input_tech_tags,
             'elapsed_ms': elapsed_ms,

@@ -27,6 +27,7 @@ class EvaluateRequest(BaseModel):
     solution: str = ""
     unit: str = ""
     top_k: int = 5
+    scope: str = "eligible"
 
 def get_env_gemini_key():
     key = os.getenv("GEMINI_API_KEY", "")
@@ -210,7 +211,8 @@ async def evaluate_kaizen(req: EvaluateRequest):
 
     res = ai_checker.evaluate_proposal(
         content_text=full_content,
-        top_k=req.top_k
+        top_k=req.top_k,
+        scope=req.scope
     )
     return res
 
@@ -224,16 +226,23 @@ async def evaluate_gemini(req: EvaluateRequest):
     if not api_key:
         return JSONResponse(status_code=500, content={"error": "Chưa tìm thấy GEMINI_API_KEY trong file .env trên server."})
 
-    res_vec = ai_checker.evaluate_proposal(content_text=content_text, top_k=req.top_k)
+    res_vec = ai_checker.evaluate_proposal(content_text=content_text, top_k=req.top_k, scope=req.scope)
     candidates = res_vec.get("matched_kaizens", [])
     input_tags_str = " ".join(res_vec.get("input_hashtags", [])) or "Không có (văn bản thuần)"
+    active_scope = res_vec.get("scope", "eligible")
+    searched_count = res_vec.get("searched_count", 0)
+    scope_context = (
+        f"Toàn bộ {searched_count} ý tưởng trên hệ thống (bao gồm cả ý tưởng đang triển khai, xem xét, lưu ý tưởng, chưa khen thưởng — lưu ý nêu rõ trạng thái của đề tài trùng khi kết luận)"
+        if active_scope == "all"
+        else f"{searched_count} đề tài chuẩn xét thưởng (Hoàn thành / Tiền thưởng > 0)"
+    )
 
     cand_text = ""
     for idx, c in enumerate(candidates):
         tags_str = c.get('hashtags') or 'Chưa gắn hashtag'
         matched_tags_str = " ".join(c.get('matched_hashtags') or []) or 'Không'
         cand_text += (
-            f"\n{idx+1}. Mã Kaizen: [{c['ma_kaizen']}] | Năm: {c['nam']} | Tác giả: {c['nguoi_de_xuat']} ({c.get('don_vi', 'VICO')})\n"
+            f"\n{idx+1}. Mã Kaizen: [{c['ma_kaizen']}] | Năm: {c['nam']} | Trạng thái: {c.get('trang_thai', 'N/A')} | Tác giả: {c['nguoi_de_xuat']} ({c.get('don_vi', 'VICO')})\n"
             f"   Hashtags: {tags_str} | Hashtag kỹ thuật khớp: {matched_tags_str}\n"
             f"   Tên ý tưởng: {c['ten_y_tuong']}\n"
             f"   Thực trạng: {c.get('thuc_trang', 'N/A')}\n"
@@ -243,6 +252,8 @@ async def evaluate_gemini(req: EvaluateRequest):
 
     prompt_text = f"""Bạn là Chuyên gia Cao cấp Đánh giá Cải tiến (Senior Kaizen Specialist) của Công ty VICO.
 Nhiệm vụ của bạn là đọc hiểu bản chất kỹ thuật, thực trạng, giải pháp và bộ Hashtag phân loại của đề tài mới, sau đó đối chiếu ngữ nghĩa sâu với danh sách các đề tài đã có trong CSDL VICO bên dưới.
+
+PHẠM VI ĐỐI CHIẾU: {scope_context}
 
 NỘI DUNG ĐỀ TÀI CẢI TIẾN MỚI CẦN ĐÁNH GIÁ:
 \"\"\"
@@ -337,6 +348,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
         "max_similarity_pct": parsed_res.get("max_similarity_pct", res_vec.get("max_similarity_pct")),
         "risk_level": parsed_res.get("risk_level", res_vec.get("risk_level")),
         "risk_code": parsed_res.get("risk_code", res_vec.get("risk_code")),
+        "scope": res_vec.get("scope", req.scope),
+        "searched_count": res_vec.get("searched_count"),
         "input_hashtags": res_vec.get("input_hashtags", []),
         "input_tech_hashtags": res_vec.get("input_tech_hashtags", []),
         "reward_policy": f"🧠 [KẾT QUẢ ĐÁNH GIÁ CHUYÊN SÂU BỞI GEMINI AI ({used_model})]\n\n" + parsed_res.get("reward_policy", ""),

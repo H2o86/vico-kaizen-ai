@@ -8,8 +8,8 @@ let isLocalServer = true;
 // Primary tab 'Data' (gid=1248666712) includes structured columns + 'Ghi chú' with hashtags
 const LIVE_GS_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS3V5Gp8fEM7amTugmV5tXM6ROfKi2X_q-WABk9TJutPITpF0tJd1gBWQ-tKaCHnKpvBqEHymFWbdVT/pub?gid=1248666712&single=true&output=csv';
 
-const APP_VERSION = "v569.0";
-const APP_BUILD_TIME = "26/12/2026 - 11:00";
+const APP_VERSION = "v570.0";
+const APP_BUILD_TIME = "26/12/2026 - 13:50";
 
 const FORMULA_ERROR_TAGS = new Set(['#error', '#ref', '#value', '#name', '#div', '#na', '#num', '#null']);
 const NOISE_TAGS = new Set([
@@ -252,7 +252,7 @@ async function initApp() {
 
 async function loadStaticJSONDatabase() {
     try {
-        const res = await fetch("./kaizen_database.json?v=569.0");
+        const res = await fetch("./kaizen_database.json?v=570.0");
         allKaizensCache = await res.json();
         
         // Fetch live updates from Google Sheet Data tab with hashtag sync & strict deduplication
@@ -544,6 +544,7 @@ async function handleEvaluate(e) {
 
     const contentText = document.getElementById("input-content").value.trim();
     const topK = parseInt(document.getElementById("input-topk").value);
+    const scope = document.getElementById("input-scope")?.value || "eligible";
 
     if (!contentText) {
         alert("Vui lòng nhập nội dung ý tưởng cải tiến!");
@@ -552,7 +553,9 @@ async function handleEvaluate(e) {
 
     showLoading(
         "⚡ Vector AI đang phân tích ma trận véc-tơ siêu tốc (0.01s)...",
-        "Đang so sánh trọng số N-gram với toàn bộ cơ sở dữ liệu VICO"
+        scope === "all"
+            ? "Đang so sánh trọng số N-gram & Hashtag với toàn bộ ý tưởng trên hệ thống"
+            : "Đang so sánh trọng số N-gram & Hashtag với nhóm đề tài chuẩn xét thưởng VICO"
     );
 
     try {
@@ -560,17 +563,17 @@ async function handleEvaluate(e) {
             const res = await fetch("/api/evaluate", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: contentText, top_k: topK })
+                body: JSON.stringify({ content: contentText, top_k: topK, scope })
             });
             const data = await res.json();
             renderEvaluationResult(data, contentText);
         } else {
-            const data = evaluateClientSide(contentText, topK);
+            const data = evaluateClientSide(contentText, topK, scope);
             renderEvaluationResult(data, contentText);
         }
     } catch (err) {
         console.error("Evaluation error:", err);
-        const data = evaluateClientSide(contentText, topK);
+        const data = evaluateClientSide(contentText, topK, scope);
         renderEvaluationResult(data, contentText);
     } finally {
         hideLoading();
@@ -590,10 +593,13 @@ async function handleGeminiEvaluate(e) {
 
     const topKSelect = document.getElementById("input-topk");
     const topK = topKSelect ? parseInt(topKSelect.value) : 5;
+    const scope = document.getElementById("input-scope")?.value || "eligible";
 
     showLoading(
         "🧠 Gemini AI đang phân tích ngữ nghĩa & suy luận chi tiết...",
-        "Đang đối chiếu sâu về bản chất kỹ thuật, thực trạng và giải pháp với kho Kaizen VICO"
+        scope === "all"
+            ? "Đang đối chiếu sâu với toàn bộ ý tưởng trên hệ thống (mọi trạng thái)"
+            : "Đang đối chiếu sâu về bản chất kỹ thuật, thực trạng và giải pháp với kho Kaizen chuẩn xét thưởng"
     );
 
     // Prioritize Server-side endpoint reading from .env file
@@ -602,7 +608,7 @@ async function handleGeminiEvaluate(e) {
             const res = await fetch("/api/evaluate_gemini", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: contentText, top_k: topK })
+                body: JSON.stringify({ content: contentText, top_k: topK, scope })
             });
             if (res.ok) {
                 const data = await res.json();
@@ -629,20 +635,25 @@ async function handleGeminiEvaluate(e) {
 
     try {
         // Step 1: Pre-filter candidate Kaizens using Vector engine
-        const vectorResult = evaluateClientSide(contentText, topK);
+        const vectorResult = evaluateClientSide(contentText, topK, scope);
         const candidates = vectorResult.matched_kaizens || [];
 
         // Step 2: Format prompt for Gemini LLM (including hashtags for higher semantic precision)
         const inputTagsStr = (vectorResult.input_hashtags || []).join(' ') || 'Không có (văn bản thuần)';
+        const scopeContext = vectorResult.scope === 'all'
+            ? `Toàn bộ ${vectorResult.searched_count} ý tưởng trên hệ thống (bao gồm cả ý tưởng đang triển khai, xem xét, lưu ý tưởng, chưa khen thưởng — lưu ý nêu rõ trạng thái của đề tài trùng khi kết luận)`
+            : `${vectorResult.searched_count} đề tài chuẩn xét thưởng (Hoàn thành / Tiền thưởng > 0)`;
         let candText = "";
         candidates.forEach((c, idx) => {
             const tagsStr = c.hashtags || 'Chưa gắn hashtag';
             const matchedTagsStr = (c.matched_hashtags || []).join(' ') || 'Không';
-            candText += `\n${idx+1}. Mã Kaizen: [${c.ma_kaizen}] | Năm: ${c.nam} | Tác giả: ${c.nguoi_de_xuat} (${c.don_vi || 'VICO'})\n   Hashtags: ${tagsStr} | Hashtag kỹ thuật khớp: ${matchedTagsStr}\n   Tên ý tưởng: ${c.ten_y_tuong}\n   Thực trạng: ${c.thuc_trang || 'N/A'}\n   Giải pháp: ${c.giai_phap || 'N/A'}\n   Thưởng gốc: ${c.tien_thuong_vnd ? formatVND(c.tien_thuong_vnd) : 'Theo quy chế VICO'}\n`;
+            candText += `\n${idx+1}. Mã Kaizen: [${c.ma_kaizen}] | Năm: ${c.nam} | Trạng thái: ${c.trang_thai || 'N/A'} | Tác giả: ${c.nguoi_de_xuat} (${c.don_vi || 'VICO'})\n   Hashtags: ${tagsStr} | Hashtag kỹ thuật khớp: ${matchedTagsStr}\n   Tên ý tưởng: ${c.ten_y_tuong}\n   Thực trạng: ${c.thuc_trang || 'N/A'}\n   Giải pháp: ${c.giai_phap || 'N/A'}\n   Thưởng gốc: ${c.tien_thuong_vnd ? formatVND(c.tien_thuong_vnd) : 'Theo quy chế VICO'}\n`;
         });
 
         const promptText = `Bạn là Chuyên gia Cao cấp Đánh giá Cải tiến (Senior Kaizen Specialist) của Công ty VICO.
 Nhiệm vụ của bạn là đọc hiểu bản chất kỹ thuật, thực trạng, giải pháp và bộ Hashtag phân loại của đề tài mới, sau đó đối chiếu ngữ nghĩa sâu với danh sách các đề tài đã có trong CSDL VICO bên dưới.
+
+PHẠM VI ĐỐI CHIẾU: ${scopeContext}
 
 NỘI DUNG ĐỀ TÀI CẢI TIẾN MỚI CẦN ĐÁNH GIÁ:
 """
@@ -711,6 +722,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
             max_similarity_pct: parsedResult.max_similarity_pct || vectorResult.max_similarity_pct,
             risk_level: parsedResult.risk_level || vectorResult.risk_level,
             risk_code: parsedResult.risk_code || vectorResult.risk_code,
+            scope: vectorResult.scope,
+            searched_count: vectorResult.searched_count,
             input_hashtags: vectorResult.input_hashtags || [],
             input_tech_hashtags: vectorResult.input_tech_hashtags || [],
             reward_policy: `🧠 [KẾT QUẢ ĐÁNH GIÁ CHUYÊN SÂU BỞI GEMINI AI (${usedModel || 'LLM'})]\n\n` + parsedResult.reward_policy,
@@ -724,7 +737,7 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
         hideLoading();
         console.warn("Gemini LLM high demand / fallback:", err.message);
         // Seamless fallback to Vector AI without intrusive alert modal
-        const vectorResult = evaluateClientSide(contentText, topK);
+        const vectorResult = evaluateClientSide(contentText, topK, scope);
         vectorResult.reward_policy = `⚡ [KẾT QUẢ ĐÁNH GIÁ NHANH BẰNG VECTOR AI - CHUYỂN ĐỔI TỰ ĐỘNG KHÔNG GIÁN ĐOẠN]\n(Do hệ thống máy chủ Gemini LLM đang quá tải tạm thời)\n\n` + vectorResult.reward_policy;
         renderEvaluationResult(vectorResult, contentText);
     }
@@ -751,8 +764,9 @@ function isEligibleForEvaluation(rec) {
 }
 
 // Client-side Hybrid Text N-gram + Technical Hashtag Similarity Engine (Static GitHub Pages)
-function evaluateClientSide(inputStr, topK = 5) {
+function evaluateClientSide(inputStr, topK = 5, scope = "eligible") {
     const t0 = performance.now();
+    const scopeKey = scope === "all" ? "all" : "eligible";
 
     function cleanText(txt) {
         if (!txt) return "";
@@ -790,7 +804,7 @@ function evaluateClientSide(inputStr, topK = 5) {
         return intersection / union;
     }
 
-    const eligibleRecords = allKaizensCache.filter(isEligibleForEvaluation);
+    const pool = scopeKey === "all" ? allKaizensCache : allKaizensCache.filter(isEligibleForEvaluation);
     const inputNGrams = getNGrams(inputStr);
     const inputParsedTags = parseHashtagsJS(inputStr);
     const inputTechLower = new Set(inputParsedTags.tech.map(t => t.toLowerCase()));
@@ -806,7 +820,7 @@ function evaluateClientSide(inputStr, topK = 5) {
     const inputLower = inputStr.toLowerCase();
 
     const scored = [];
-    eligibleRecords.forEach(rec => {
+    pool.forEach(rec => {
         const recCodeLower = String(rec.ma_kaizen || '').trim().toLowerCase();
         if (recCodeLower && recCodeLower.length > 3 && inputLower.includes(recCodeLower)) {
             return;
@@ -922,10 +936,13 @@ function evaluateClientSide(inputStr, topK = 5) {
     }
 
     const relatedCount = matches.filter(m => m.overall_similarity_pct > 3.0).length;
+    const scopeLabel = scopeKey === "all"
+        ? `Phạm vi: Toàn bộ ${pool.length} ý tưởng trên hệ thống`
+        : `Phạm vi: ${pool.length} đề tài chuẩn xét thưởng (Hoàn thành / Thưởng > 0)`;
     const tagNotice = (topMatch && topMatch.matched_hashtags && topMatch.matched_hashtags.length > 0)
         ? ` | Khớp hashtag kỹ thuật: ${topMatch.matched_hashtags.join(' ')}`
         : '';
-    const countNotice = `🔍 Tìm thấy ${relatedCount} đề tài cải tiến có nội dung/hashtag liên quan trong CSDL hệ thống${tagNotice}.`;
+    const countNotice = `🔍 Tìm thấy ${relatedCount} đề tài cải tiến có nội dung/hashtag liên quan (${scopeLabel})${tagNotice}.`;
 
     if (maxScore >= 70) {
         risk_level = "🔴 TRÙNG LẮP HOÀN TOÀN";
@@ -949,6 +966,8 @@ function evaluateClientSide(inputStr, topK = 5) {
         risk_code,
         max_similarity_pct: maxScore,
         related_count: relatedCount,
+        scope: scopeKey,
+        searched_count: pool.length,
         input_hashtags: inputParsedTags.all,
         input_tech_hashtags: inputParsedTags.tech,
         elapsed_ms: Math.round((performance.now() - t0) * 10) / 10,
@@ -986,18 +1005,23 @@ function renderEvaluationResult(data, contentText) {
     const snippet = contentText.length > 100 ? contentText.substring(0, 100) + "..." : contentText;
     setElementText("res-idea-title", `Nội dung: "${snippet}"`);
 
-    // Show detected hashtags & speed badge in summary card
+    // Show detected hashtags, active scope & speed badge in summary card
     const inputTagsBar = document.getElementById("res-input-tags");
     if (inputTagsBar) {
         const inputTags = data.input_hashtags || parseHashtagsJS(contentText).all;
         const speedHtml = data.elapsed_ms !== undefined
             ? `<span class="speed-chip"><i class="fa-solid fa-gauge-high"></i> ${data.elapsed_ms} ms</span>`
             : '';
-        if (inputTags.length > 0 || speedHtml) {
+        const scopeHtml = data.searched_count !== undefined
+            ? (data.scope === 'all'
+                ? `<span class="scope-chip scope-all"><i class="fa-solid fa-globe"></i> Toàn bộ ${data.searched_count} ý tưởng</span>`
+                : `<span class="scope-chip"><i class="fa-solid fa-award"></i> ${data.searched_count} đề tài xét thưởng</span>`)
+            : '';
+        if (inputTags.length > 0 || speedHtml || scopeHtml) {
             const tagsHtml = inputTags.length > 0
                 ? `<span class="input-tags-label"><i class="fa-solid fa-hashtag"></i> Tag nhận diện:</span> ${renderHashtagPillsHTML(inputTags, [], false, 8)}`
                 : '';
-            inputTagsBar.innerHTML = `${speedHtml} ${tagsHtml}`;
+            inputTagsBar.innerHTML = `${speedHtml} ${scopeHtml} ${tagsHtml}`;
             inputTagsBar.classList.remove("hidden");
         } else {
             inputTagsBar.classList.add("hidden");
@@ -1051,6 +1075,10 @@ function renderEvaluationResult(data, contentText) {
                 m.tag_similarity_pct > 0 ? `Hashtag: ${m.tag_similarity_pct}%` : ''
             ].filter(Boolean).join(' · ');
 
+            const statusBadgeHtml = m.trang_thai
+                ? ` | <span class="status-inline-badge">📌 ${escapeHtml(m.trang_thai)}</span>`
+                : '';
+
             const card = document.createElement("div");
             card.className = "match-item match-item-clickable";
             card.onclick = () => openDetailModal(m.ma_kaizen);
@@ -1063,7 +1091,7 @@ function renderEvaluationResult(data, contentText) {
                 <div class="match-title">${idx + 1}. ${m.ten_y_tuong}</div>
                 <div class="match-meta">
                     <i class="fa-solid fa-user"></i> ${authorUnitStr} | 
-                    <i class="fa-solid fa-calendar"></i> ${dateStr} | 
+                    <i class="fa-solid fa-calendar"></i> ${dateStr}${statusBadgeHtml} | 
                     <span class="reward-badge">${rewardTag}</span>
                 </div>
                 ${hashtagsRowHtml}
