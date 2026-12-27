@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
     <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=570.0">
+    <link rel="stylesheet" href="/static/style.css?v=571.0">
 </head>
 <body>
     <div class="app-container">
@@ -26,7 +26,7 @@
             
             <div class="navbar-actions">
                 <div class="stat-pill version-pill" id="stat-version-pill" title="Phiên bản hệ thống và thời gian cập nhật code mới nhất">
-                    <i class="fa-solid fa-code-branch"></i> <strong id="sys-version-tag">v570.0</strong> (<span id="sys-build-time">26/12/2026</span>)
+                    <i class="fa-solid fa-code-branch"></i> <strong id="sys-version-tag">v571.0</strong> (<span id="sys-build-time">27/12/2026</span>)
                 </div>
                 <div class="stat-pill" id="stat-total-pill">
                     <i class="fa-solid fa-database"></i> <span id="stat-total-count">...</span> Kaizens
@@ -119,7 +119,7 @@
                                 </div>
                                 <div class="guide-item">
                                     <span class="guide-badge badge-brain"><i class="fa-solid fa-brain"></i> 2. Gemini LLM (Đánh Giá Trùng Sâu)</span>
-                                    <p>Đọc hiểu ngữ nghĩa sâu, viết đoạn lập luận so sánh điểm giống/khác & tư vấn % thưởng.</p>
+                                    <p>So sánh sâu đối tượng tác động &amp; mô tả giải pháp, gợi ý mức điểm Tiêu chí 8 (Sáng tạo 0–15 điểm).</p>
                                 </div>
                             </div>
                         </div>
@@ -171,7 +171,7 @@
                             </div>
 
                             <div class="conclusion-box" id="res-policy-box">
-                                <div class="conclusion-header"><i class="fa-solid fa-square-check"></i> KẾT LUẬN ĐÁNH GIÁ TỔNG QUAN & KHEN THƯỞNG:</div>
+                                <div class="conclusion-header"><i class="fa-solid fa-square-check"></i> KẾT LUẬN ĐÁNH GIÁ TRÙNG LẮP &amp; GỢI Ý ĐIỂM SÁNG TẠO (8 TIÊU CHÍ):</div>
                                 <div class="conclusion-body" id="res-policy-text">...</div>
                             </div>
                         </div>
@@ -275,21 +275,35 @@
 
                 <!-- Policy Explanation Box -->
                 <div class="guide-policy-section">
-                    <h3><i class="fa-solid fa-scale-balanced"></i> KHUÔN KHỔ QUY ĐỊNH XÉT DUYỆT KHEN THƯỞNG KAIZEN VICO</h3>
-                    <div class="policy-grid">
-                        <div class="policy-card p-green">
-                            <div class="p-header"><i class="fa-solid fa-circle-check"></i> 🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)</div>
-                            <p>Độ trùng lặp <strong>&lt; 35%</strong>. Ý tưởng mang tính sáng tạo độc lập, chưa từng có giải pháp tương tự trong CSDL công ty từ năm 2020 đến nay. ➔ <strong>Đủ điều kiện hưởng 100% mức thưởng tối đa</strong>.</p>
+                    <h3><i class="fa-solid fa-scale-balanced"></i> QUY ĐỊNH ĐÁNH GIÁ TRÙNG LẮP &amp; THANG ĐIỂM 8 TIÊU CHÍ [MỚI 2026]</h3>
+                    <div class="data-source-banner" style="margin-bottom: 16px;">
+                        <i class="fa-solid fa-circle-info"></i>
+                        <span><strong>Nguyên tắc xác định trùng lặp:</strong> Một cải tiến được coi là trùng lặp khi có <strong>CÙNG mô tả giải pháp</strong> và <strong>CÙNG đối tượng tác động</strong>. Quy định mới đã <strong>bỏ mức thưởng mở rộng kiểu cũ</strong>; khi phát hiện trùng/tương tự, người đánh giá chỉ điều chỉnh giảm điểm <strong>Tiêu chí 8 – Sáng tạo (0–15 điểm)</strong> trong thang <strong>8 tiêu chí (100 điểm, 1 điểm = 17.000 VNĐ)</strong>: <em>An toàn (10) · Chất lượng (25) · Năng suất (25) · Tiết kiệm chi phí (5) · Môi trường–5S (8) · Lan tỏa (7) · Duy trì hiệu quả (5) · Sáng tạo (15)</em>.</span>
+                    </div>
+                    <div class="policy-grid policy-grid-5">
+                        <div class="policy-card p-red">
+                            <div class="p-header"><i class="fa-solid fa-circle-xmark"></i> 0–3 điểm · Sáng tạo thấp</div>
+                            <p>Ý tưởng phổ biến, đã có cách làm tương tự; chủ yếu thực hiện hoặc thay đổi rất ít cách làm hiện tại.</p>
                         </div>
 
                         <div class="policy-card p-amber">
-                            <div class="p-header"><i class="fa-solid fa-circle-exclamation"></i> 🟡 GIẢI PHÁP MỞ RỘNG (THƯỞNG 50%)</div>
-                            <p>Độ trùng lặp <strong>35% - 69%</strong>. Ý tưởng áp dụng/nhân rộng giải pháp từ một đề tài gốc đã có. ➔ <strong>Tính thưởng bằng 50% mức thưởng của giải pháp gốc</strong> theo quy định công ty.</p>
+                            <div class="p-header"><i class="fa-solid fa-circle-exclamation"></i> 4–6 điểm · Có cải tiến</div>
+                            <p>Có điều chỉnh hoặc kết hợp cách làm hiện có để giải quyết vấn đề cụ thể.</p>
                         </div>
 
-                        <div class="policy-card p-red">
-                            <div class="p-header"><i class="fa-solid fa-circle-xmark"></i> 🔴 TRÙNG LẮP HOÀN TOÀN (THƯỞNG 0 VNĐ)</div>
-                            <p>Độ trùng lặp <strong>&gt;= 70%</strong>. Ý tưởng đã trùng lặp hoàn toàn nguyên lý/đối sách với bài gốc đã được triển khai/khen thưởng trước đó. ➔ <strong>Không đủ điều kiện khen thưởng (0 VNĐ)</strong>.</p>
+                        <div class="policy-card p-blue">
+                            <div class="p-header"><i class="fa-solid fa-lightbulb"></i> 7–9 điểm · Sáng tạo rõ rệt</div>
+                            <p>Có cách tiếp cận mới, khác đáng kể so với cách làm trước đây.</p>
+                        </div>
+
+                        <div class="policy-card p-green">
+                            <div class="p-header"><i class="fa-solid fa-circle-check"></i> 10–12 điểm · Sáng tạo cao</div>
+                            <p>Giải pháp mới đối với đơn vị, giải quyết hiệu quả vấn đề mà cách làm cũ chưa giải quyết tốt.</p>
+                        </div>
+
+                        <div class="policy-card p-purple">
+                            <div class="p-header"><i class="fa-solid fa-star"></i> 13–15 điểm · Sáng tạo nổi bật</div>
+                            <p>Giải pháp rất khác biệt hoặc có tính đột phá, có khả năng trở thành phương pháp chuẩn và nhân rộng.</p>
                         </div>
                     </div>
                 </div>
@@ -330,6 +344,6 @@
         </div>
     </div>
 
-    <script src="/static/app.js?v=570.0"></script>
+    <script src="/static/app.js?v=571.0"></script>
 </body>
 </html>

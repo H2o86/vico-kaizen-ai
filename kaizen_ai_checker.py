@@ -20,7 +20,7 @@ NOISE_TAGS = {
     '#loichatluong', '#ruiroantoan', '#huhongthietbi', '#thaotacthucong'
 }
 
-# Organizational unit tags (used separately to distinguish same-unit duplicate vs cross-unit 50% expansion)
+# Organizational unit tags (used separately to compare same-unit vs cross-unit scope)
 UNIT_TAGS = {
     '#pxhoanthien', '#phongkscl', '#phongthietbi', '#pxnhietluyen', '#nhamaydisa',
     '#pxkhuon', '#phonghcns', '#pxcodien', '#phongcaitien', '#pxgcck', '#phongnctn',
@@ -394,7 +394,7 @@ class KaizenDuplicateChecker:
                 vec_s = TfidfVectorizer(ngram_range=(1, 2), min_df=1).fit_transform([sol_clean, clean_input])
                 sol_sim = float(cosine_similarity(vec_s[0], vec_s[1])[0][0])
 
-            # Cross-unit check for 50% expansion awareness
+            # Cross-unit check for reviewer context
             same_unit = None
             if input_unit_lower and rec['unit_hashtags_lower']:
                 same_unit = bool(input_unit_lower.intersection(rec['unit_hashtags_lower']))
@@ -425,15 +425,6 @@ class KaizenDuplicateChecker:
         top_match = matches[0] if matches else None
         related_count = sum(1 for m in matches if m['overall_similarity_pct'] > 3.0)
 
-        orig_reward_str = ""
-        if top_match and top_match.get('tien_thuong_vnd'):
-            try:
-                rw = float(top_match['tien_thuong_vnd'])
-                rw_50 = float(rw * 0.5)
-                orig_reward_str = f" (Thưởng gốc: {rw:,.0f} VNĐ ➔ Gợi ý thưởng mở rộng 50%: {rw_50:,.0f} VNĐ)"
-            except Exception:
-                pass
-
         scope_label = (
             f"Phạm vi: Toàn bộ {len(records)} ý tưởng trên hệ thống"
             if scope_key == 'all'
@@ -444,29 +435,75 @@ class KaizenDuplicateChecker:
             tag_notice = f" | Khớp hashtag kỹ thuật: {' '.join(top_match['matched_hashtags'])}"
         count_notice = f"🔍 Tìm thấy {related_count} đề tài cải tiến có nội dung/hashtag liên quan ({scope_label}){tag_notice}."
 
-        # Determine Duplicate Risk Level & Reward Policy (50% Rule)
+        # Determine Duplicate Level & Criterion 8 Creativity Guidance (8-Criteria 2026 Regulation)
+        # Duplicate = same solution description AND same target object/scope.
+        # Per 2026 regulation (100 points total, 17.000 VNĐ/point): adjust Criterion 8 – Sáng tạo (0–15 điểm).
         if max_score >= 70:
-            risk_level = "🔴 TRÙNG LẮP HOÀN TOÀN"
+            risk_level = "🔴 TRÙNG LẮP (CÙNG GIẢI PHÁP & ĐỐI TƯỢNG) — Sáng tạo: 0–3 điểm"
             risk_code = "HIGH_DUPLICATE"
-            reward_policy = f"{count_notice}\n\n⛔ KHÔNG ĐỦ ĐIỀU KIỆN KHEN THƯỞNG (Mức thưởng: 0 VNĐ): Đề tài trùng lặp hoàn toàn (tương đồng {max_score}%) với Kaizen mã [{top_match['ma_kaizen']}]."
-            recommendation = f"Ý tưởng trùng lặp hoàn toàn với Kaizen mã [{top_match['ma_kaizen']}] ({top_match['ten_y_tuong']}). Ban Cải Tiến loại bỏ hoặc ghi nhận duy trì."
+            creativity_score_range = "0–3 điểm"
+            creativity_level = "Sáng tạo thấp"
+            creativity_desc = "Ý tưởng phổ biến, đã có cách làm tương tự; chủ yếu thực hiện hoặc thay đổi rất ít cách làm hiện tại."
+            reward_policy = (
+                f"{count_notice}\n\n"
+                f"⚠️ PHÁT HIỆN TRÙNG LẮP CAO ({max_score}%) VỚI [{top_match['ma_kaizen']}] ({top_match['ten_y_tuong']}).\n"
+                f"• Quy định đánh giá 8 tiêu chí [Mới 2026] (17.000 VNĐ/điểm): Không bác bỏ máy móc — hãy đối chiếu xem có CÙNG mô tả giải pháp VÀ CÙNG đối tượng tác động hay không.\n"
+                f"• Nếu trùng lặp: Chấm 7 tiêu chí còn lại theo hiệu quả thực tế và điều chỉnh Tiêu chí 8 (Sáng tạo) về mức {creativity_score_range} – {creativity_level}: {creativity_desc}"
+            )
+            recommendation = (
+                f"Đối chiếu cả đối tượng tác động và mô tả giải pháp với [{top_match['ma_kaizen']}] ({top_match['ten_y_tuong']}). "
+                f"Nếu trùng lặp, điều chỉnh Tiêu chí 8 (Sáng tạo) xuống mức {creativity_score_range} ({creativity_level})."
+            )
         elif max_score >= 35:
-            risk_level = "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)"
-            risk_code = "EXPANDED_SOLUTION"
-            reward_policy = f"{count_notice}\n\n⚠️ ĐỦ ĐIỀU KIỆN TÍNH THƯỞNG MỞ RỘNG (THƯỞNG 50%): Đề tài có giải pháp tương tự/nhân rộng từ Kaizen gốc [{top_match['ma_kaizen']}]. Theo quy định công ty, mức khen thưởng = 50% mức thưởng giải pháp gốc{orig_reward_str}."
-            recommendation = f"Đề tài có giải pháp tương tự đề tài gốc [{top_match['ma_kaizen']}] ({top_match['ten_y_tuong']}). Ban Cải Tiến xét duyệt khen thưởng ở mức 50% so với giải pháp gốc."
+            risk_level = "🟡 TƯƠNG TỰ / CÓ ĐIỀU CHỈNH — Sáng tạo: 4–6 điểm"
+            risk_code = "SIMILAR_SOLUTION"
+            creativity_score_range = "4–6 điểm"
+            creativity_level = "Có cải tiến"
+            creativity_desc = "Có điều chỉnh hoặc kết hợp cách làm hiện có để giải quyết vấn đề cụ thể."
+            reward_policy = (
+                f"{count_notice}\n\n"
+                f"ℹ️ PHÁT HIỆN ĐỀ TÀI TƯƠNG TỰ ({max_score}%) VỚI [{top_match['ma_kaizen']}] ({top_match['ten_y_tuong']}).\n"
+                f"• Quy định đánh giá 8 tiêu chí [Mới 2026] (17.000 VNĐ/điểm): Một cải tiến chỉ coi là trùng lặp khi CÙNG mô tả giải pháp và CÙNG đối tượng tác động.\n"
+                f"• Gợi ý Tiêu chí 8 (Sáng tạo): {creativity_score_range} – {creativity_level} ({creativity_desc}) nếu có điều chỉnh/áp dụng cho đối tượng khác; hoặc hạ về 0–3 điểm (Sáng tạo thấp) nếu gần như không thay đổi."
+            )
+            recommendation = (
+                f"So sánh đối tượng tác động và mô tả giải pháp với [{top_match['ma_kaizen']}] ({top_match['ten_y_tuong']}). "
+                f"Gợi ý chấm Tiêu chí 8 (Sáng tạo) ở mức {creativity_score_range} ({creativity_level}); các tiêu chí khác chấm theo thực tế."
+            )
         else:
-            risk_level = "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)"
+            risk_level = "🟢 Ý TƯỞNG MỚI / CHƯA PHÁT HIỆN TRÙNG — Sáng tạo: 7–15 điểm"
             risk_code = "NEW_IDEA"
-            reward_policy = f"{count_notice}\n\n✅ ĐỦ ĐIỀU KIỆN KHEN THƯỞNG 100%: Ý tưởng cải tiến mới độc lập, chưa từng có giải pháp tương tự trong CSDL công ty. Đủ điều kiện hưởng 100% mức thưởng tối đa."
-            recommendation = "Ý tưởng chưa ghi nhận trùng lặp hoặc tương tự trong CSDL công ty. Đủ điều kiện đánh giá khen thưởng mức tối đa (100%)."
+            creativity_score_range = "7–15 điểm"
+            creativity_level = "Sáng tạo rõ rệt / Cao / Nổi bật"
+            creativity_desc = (
+                "7–9: Sáng tạo rõ rệt (cách tiếp cận mới, khác đáng kể) | "
+                "10–12: Sáng tạo cao (giải pháp mới với đơn vị) | "
+                "13–15: Sáng tạo nổi bật (đột phá, chuẩn hóa & nhân rộng)."
+            )
+            reward_policy = (
+                f"{count_notice}\n\n"
+                f"✅ CHƯA PHÁT HIỆN TRÙNG LẮP (cùng giải pháp & cùng đối tượng tác động) trong CSDL.\n"
+                f"• Gợi ý Tiêu chí 8 (Sáng tạo) theo bảng 8 tiêu chí [Mới 2026]: {creativity_score_range} tùy mức độ đổi mới:\n"
+                f"  - 7–9 điểm (Sáng tạo rõ rệt): Có cách tiếp cận mới, khác đáng kể so với cách làm trước đây.\n"
+                f"  - 10–12 điểm (Sáng tạo cao): Giải pháp mới đối với đơn vị, giải quyết hiệu quả vấn đề mà cách làm cũ chưa giải quyết tốt.\n"
+                f"  - 13–15 điểm (Sáng tạo nổi bật): Giải pháp rất khác biệt hoặc có tính đột phá, có khả năng trở thành phương pháp chuẩn và nhân rộng."
+            )
+            recommendation = (
+                "Chưa ghi nhận cải tiến trùng lặp cả đối tượng lẫn giải pháp trong CSDL. "
+                "Đủ cơ sở chấm Tiêu chí 8 (Sáng tạo) trong khung 7–15 điểm tùy tính mới và khả năng nhân rộng."
+            )
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-        report_md = self._format_report(content_text, risk_level, reward_policy, recommendation, matches)
+        report_md = self._format_report(
+            content_text, risk_level, creativity_score_range, creativity_level, reward_policy, recommendation, matches
+        )
 
         return {
             'risk_level': risk_level,
             'risk_code': risk_code,
+            'creativity_score_range': creativity_score_range,
+            'creativity_level': creativity_level,
+            'creativity_desc': creativity_desc,
             'max_similarity_pct': max_score,
             'related_count': related_count,
             'scope': scope_key,
@@ -480,15 +517,16 @@ class KaizenDuplicateChecker:
             'report_markdown': report_md
         }
 
-    def _format_report(self, content_text, risk_level, reward_policy, recommendation, matches):
+    def _format_report(self, content_text, risk_level, creativity_score_range, creativity_level, reward_policy, recommendation, matches):
         md = []
-        md.append("# 🤖 BÁO CÁO AI ĐÁNH GIÁ TRÙNG LẮP & CHÍNH SÁCH KHEN THƯỞNG\n")
+        md.append("# 🤖 BÁO CÁO AI ĐÁNH GIÁ TRÙNG LẮP & GỢI Ý ĐIỂM SÁNG TẠO (8 TIÊU CHÍ 2026)\n")
         md.append(f"**Nội dung ý tưởng nhập:**\n> {content_text[:300]}...\n")
         md.append("---\n")
         md.append("### 📊 ĐÁNH GIÁ CỦA AI:")
         md.append(f"- **Phân loại:** {risk_level}")
-        md.append(f"- **Chính sách tiền thưởng:** {reward_policy}")
-        md.append(f"- **Khuyến nghị cho Ban Cải Tiến:** {recommendation}\n")
+        md.append(f"- **Gợi ý Tiêu chí 8 (Sáng tạo):** `{creativity_score_range}` ({creativity_level})")
+        md.append(f"- **Hướng dẫn chấm theo quy định 8 tiêu chí:** {reward_policy}")
+        md.append(f"- **Khuyến nghị cho người đánh giá:** {recommendation}\n")
 
         md.append("### 🔍 TOP CÁC GIẢI PHÁP TƯƠNG TỰ TRONG CƠ SỞ DỮ LIỆU:")
         for idx, m in enumerate(matches, 1):

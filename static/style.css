@@ -1196,6 +1196,10 @@ textarea:focus {
     }
 }
 
+.policy-grid-5 {
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
 .policy-card {
     border-radius: var(--radius-md);
     padding: 18px;
@@ -1217,6 +1221,16 @@ textarea:focus {
     border-color: rgba(239, 68, 68, 0.3);
 }
 
+.p-blue {
+    background: rgba(59, 130, 246, 0.08);
+    border-color: rgba(59, 130, 246, 0.3);
+}
+
+.p-purple {
+    background: rgba(168, 85, 247, 0.08);
+    border-color: rgba(168, 85, 247, 0.3);
+}
+
 .p-header {
     font-size: 13px;
     font-weight: 800;
@@ -1226,6 +1240,8 @@ textarea:focus {
 .p-green .p-header { color: #34d399; }
 .p-amber .p-header { color: #fbbf24; }
 .p-red .p-header { color: #f87171; }
+.p-blue .p-header { color: #60a5fa; }
+.p-purple .p-header { color: #c084fc; }
 
 .policy-card p {
     font-size: 13px;
@@ -1312,6 +1328,19 @@ textarea:focus {
     background: rgba(139, 92, 246, 0.16);
     color: #c4b5fd;
     border-color: rgba(139, 92, 246, 0.35);
+}
+
+.creativity-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(245, 158, 11, 0.16);
+    color: #fde68a;
+    border: 1px solid rgba(245, 158, 11, 0.45);
 }
 
 .status-inline-badge {

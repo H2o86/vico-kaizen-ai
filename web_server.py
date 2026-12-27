@@ -264,23 +264,35 @@ HASHTAG NHẬN DIỆN TỪ BÀI MỚI: {input_tags_str}
 DANH SÁCH {len(candidates)} ĐỀ TÀI LỊCH SỬ CÓ KHẢ NĂNG TƯƠNG ĐỒNG CAO NHẤT TRONG CSDL VICO:
 {cand_text}
 
-QUY TẮC ĐÁNH GIÁ & KHEN THƯỞNG CỦA VICO (CHÚ Ý PHÂN BIỆT NHỜ ĐỐI TƯỢNG + GIẢI PHÁP + ĐƠN VỊ):
-1. Trùng lặp hoàn toàn (>= 70%): Cùng đối tượng/thiết bị, cùng cơ chế giải pháp và cùng phạm vi/đơn vị → Phân loại "🔴 TRÙNG LẮP HOÀN TOÀN" (Mức thưởng: 0 VNĐ - Bác bỏ).
-2. Giải pháp mở rộng/nhân rộng (35% - 69%): Cùng nguyên lý/cơ chế giải pháp nhưng áp dụng sang máy khác, sản phẩm khác hoặc đơn vị khác → Phân loại "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)" (Mức thưởng = 50% mức thưởng gốc).
-3. Ý tưởng mới độc lập (< 35%): Không dựa trên giải pháp tương tự (chú ý: các hashtag chung như #NangSuat, #Muda, #DaApDung, #PXHoanThien KHÔNG phải bằng chứng trùng lặp) → Phân loại "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)".
+TIÊU CHÍ XÁC ĐỊNH TRÙNG LẮP (QUY ĐỊNH 8 TIÊU CHÍ [MỚI 2026] — 100 ĐIỂM, 1 ĐIỂM = 17.000 VNĐ):
+- Một cải tiến CHỈ được coi là trùng lặp khi có **CÙNG mô tả giải pháp (cơ chế kỹ thuật)** VÀ **CÙNG đối tượng tác động (thiết bị, sản phẩm, công đoạn, vị trí)**.
+- **KHÔNG** áp dụng quy chế thưởng mở rộng cũ hay bác bỏ thưởng máy móc. Thay vào đó, hãy đánh giá và gợi ý điều chỉnh **Tiêu chí 8 – Sáng tạo (0–15 điểm)** theo đúng thang điểm sau:
+  • `0–3 điểm` — **Sáng tạo thấp**: Ý tưởng phổ biến, đã có cách làm tương tự; chủ yếu thực hiện hoặc thay đổi rất ít cách làm hiện tại. (Áp dụng khi trùng lặp cùng đối tượng tác động và cùng mô tả giải pháp)
+  • `4–6 điểm` — **Có cải tiến**: Có điều chỉnh hoặc kết hợp cách làm hiện có để giải quyết vấn đề cụ thể. (Áp dụng khi giải pháp tương tự nhưng có điều chỉnh hoặc áp dụng sang đối tượng khác)
+  • `7–9 điểm` — **Sáng tạo rõ rệt**: Có cách tiếp cận mới, khác đáng kể so với cách làm trước đây.
+  • `10–12 điểm` — **Sáng tạo cao**: Giải pháp mới đối với đơn vị, giải quyết hiệu quả vấn đề mà cách làm cũ chưa giải quyết tốt.
+  • `13–15 điểm` — **Sáng tạo nổi bật**: Giải pháp rất khác biệt hoặc có tính đột phá, có khả năng trở thành phương pháp chuẩn và nhân rộng.
+- Lưu ý: Các hashtag chung (#NangSuat, #Muda, #DaApDung, #PXHoanThien...) KHÔNG phải bằng chứng trùng lặp.
+
+PHÂN LOẠI KẾT QUẢ:
+1. Trùng lặp (>= 70%): Cùng đối tượng tác động & cùng mô tả giải pháp → `risk_code`: "HIGH_DUPLICATE", `risk_level`: "🔴 TRÙNG LẮP (CÙNG GIẢI PHÁP & ĐỐI TƯỢNG) — Sáng tạo: 0–3 điểm", `creativity_score_range`: "0–3 điểm", `creativity_level`: "Sáng tạo thấp".
+2. Tương tự / Có điều chỉnh (35%–69%): Tương tự giải pháp nhưng có điều chỉnh hoặc khác đối tượng → `risk_code`: "SIMILAR_SOLUTION", `risk_level`: "🟡 TƯƠNG TỰ / CÓ ĐIỀU CHỈNH — Sáng tạo: 4–6 điểm", `creativity_score_range`: "4–6 điểm", `creativity_level`: "Có cải tiến".
+3. Ý tưởng mới (< 35%): Không trùng lặp cả đối tượng lẫn giải pháp → `risk_code`: "NEW_IDEA", `risk_level`: "🟢 Ý TƯỞNG MỚI / CHƯA PHÁT HIỆN TRÙNG — Sáng tạo: 7–15 điểm", chọn `creativity_score_range` phù hợp ("7–9 điểm", "10–12 điểm" hoặc "13–15 điểm").
 
 YÊU CẦU TRẢ VỀ:
 Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown code block hay text thừa) theo đúng cấu trúc:
 {{
   "max_similarity_pct": 45.0,
-  "risk_level": "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)",
-  "risk_code": "EXPANDED_SOLUTION",
-  "reward_policy": "Viết kết luận tổng quan ngắn gọn, tính mức thưởng 50% cụ thể nếu đề tài gốc có tiền thưởng.",
+  "risk_level": "🟡 TƯƠNG TỰ / CÓ ĐIỀU CHỈNH — Sáng tạo: 4–6 điểm",
+  "risk_code": "SIMILAR_SOLUTION",
+  "creativity_score_range": "4–6 điểm",
+  "creativity_level": "Có cải tiến",
+  "reward_policy": "Viết kết luận ngắn gọn so sánh đối tượng tác động & mô tả giải pháp, và hướng dẫn điều chỉnh điểm Tiêu chí 8 (Sáng tạo) theo thang 0–15 điểm (không nhắc tới quy chế thưởng cũ).",
   "matched_analysis": [
      {{
         "ma_kaizen": "Mã Kaizen",
         "similarity_pct": 45.0,
-        "reasoning": "Viết 1-2 câu nhận xét ngắn gọn điểm giống và khác về kỹ thuật."
+        "reasoning": "So sánh rõ (a) Đối tượng tác động và (b) Mô tả giải pháp giống/khác nhau thế nào trong 1-2 câu."
      }}
   ]
 }}"""
@@ -348,6 +360,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
         "max_similarity_pct": parsed_res.get("max_similarity_pct", res_vec.get("max_similarity_pct")),
         "risk_level": parsed_res.get("risk_level", res_vec.get("risk_level")),
         "risk_code": parsed_res.get("risk_code", res_vec.get("risk_code")),
+        "creativity_score_range": parsed_res.get("creativity_score_range", res_vec.get("creativity_score_range")),
+        "creativity_level": parsed_res.get("creativity_level", res_vec.get("creativity_level")),
         "scope": res_vec.get("scope", req.scope),
         "searched_count": res_vec.get("searched_count"),
         "input_hashtags": res_vec.get("input_hashtags", []),

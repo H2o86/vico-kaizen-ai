@@ -8,8 +8,8 @@ let isLocalServer = true;
 // Primary tab 'Data' (gid=1248666712) includes structured columns + 'Ghi chú' with hashtags
 const LIVE_GS_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS3V5Gp8fEM7amTugmV5tXM6ROfKi2X_q-WABk9TJutPITpF0tJd1gBWQ-tKaCHnKpvBqEHymFWbdVT/pub?gid=1248666712&single=true&output=csv';
 
-const APP_VERSION = "v570.0";
-const APP_BUILD_TIME = "26/12/2026 - 13:50";
+const APP_VERSION = "v571.0";
+const APP_BUILD_TIME = "27/12/2026 - 14:00";
 
 const FORMULA_ERROR_TAGS = new Set(['#error', '#ref', '#value', '#name', '#div', '#na', '#num', '#null']);
 const NOISE_TAGS = new Set([
@@ -252,7 +252,7 @@ async function initApp() {
 
 async function loadStaticJSONDatabase() {
     try {
-        const res = await fetch("./kaizen_database.json?v=570.0");
+        const res = await fetch("./kaizen_database.json?v=571.0");
         allKaizensCache = await res.json();
         
         // Fetch live updates from Google Sheet Data tab with hashtag sync & strict deduplication
@@ -664,23 +664,35 @@ HASHTAG NHẬN DIỆN TỪ BÀI MỚI: ${inputTagsStr}
 DANH SÁCH ${candidates.length} ĐỀ TÀI LỊCH SỬ CÓ KHẢ NĂNG TƯƠNG ĐỒNG CAO NHẤT TRONG CSDL VICO:
 ${candText}
 
-QUY TẮC ĐÁNH GIÁ & KHEN THƯỞNG CỦA VICO (CHÚ Ý PHÂN BIỆT NHỜ ĐỐI TƯỢNG + GIẢI PHÁP + ĐƠN VỊ):
-1. Trùng lặp hoàn toàn (>= 70%): Cùng đối tượng/thiết bị, cùng cơ chế giải pháp và cùng phạm vi/đơn vị → Phân loại "🔴 TRÙNG LẮP HOÀN TOÀN" (Mức thưởng: 0 VNĐ - Bác bỏ).
-2. Giải pháp mở rộng/nhân rộng (35% - 69%): Cùng nguyên lý/cơ chế giải pháp nhưng áp dụng sang máy khác, sản phẩm khác hoặc đơn vị khác → Phân loại "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)" (Mức thưởng = 50% mức thưởng gốc).
-3. Ý tưởng mới độc lập (< 35%): Không dựa trên giải pháp tương tự (các hashtag chung như #NangSuat, #Muda, #DaApDung, #PXHoanThien KHÔNG phải bằng chứng trùng lặp) → Phân loại "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)".
+TIÊU CHÍ XÁC ĐỊNH TRÙNG LẮP (QUY ĐỊNH 8 TIÊU CHÍ [MỚI 2026] — 100 ĐIỂM, 1 ĐIỂM = 17.000 VNĐ):
+- Một cải tiến CHỈ được coi là trùng lặp khi có **CÙNG mô tả giải pháp (cơ chế kỹ thuật)** VÀ **CÙNG đối tượng tác động (thiết bị, sản phẩm, công đoạn, vị trí)**.
+- **KHÔNG** áp dụng quy chế thưởng mở rộng cũ hay bác bỏ thưởng máy móc. Thay vào đó, hãy đánh giá và gợi ý điều chỉnh **Tiêu chí 8 – Sáng tạo (0–15 điểm)** theo đúng thang điểm sau:
+  • \`0–3 điểm\` — **Sáng tạo thấp**: Ý tưởng phổ biến, đã có cách làm tương tự; chủ yếu thực hiện hoặc thay đổi rất ít cách làm hiện tại. (Áp dụng khi trùng lặp cùng đối tượng tác động và cùng mô tả giải pháp)
+  • \`4–6 điểm\` — **Có cải tiến**: Có điều chỉnh hoặc kết hợp cách làm hiện có để giải quyết vấn đề cụ thể. (Áp dụng khi giải pháp tương tự nhưng có điều chỉnh hoặc áp dụng sang đối tượng khác)
+  • \`7–9 điểm\` — **Sáng tạo rõ rệt**: Có cách tiếp cận mới, khác đáng kể so với cách làm trước đây.
+  • \`10–12 điểm\` — **Sáng tạo cao**: Giải pháp mới đối với đơn vị, giải quyết hiệu quả vấn đề mà cách làm cũ chưa giải quyết tốt.
+  • \`13–15 điểm\` — **Sáng tạo nổi bật**: Giải pháp rất khác biệt hoặc có tính đột phá, có khả năng trở thành phương pháp chuẩn và nhân rộng.
+- Lưu ý: Các hashtag chung (#NangSuat, #Muda, #DaApDung, #PXHoanThien...) KHÔNG phải bằng chứng trùng lặp.
+
+PHÂN LOẠI KẾT QUẢ:
+1. Trùng lặp (>= 70%): Cùng đối tượng tác động & cùng mô tả giải pháp → risk_code: "HIGH_DUPLICATE", risk_level: "🔴 TRÙNG LẮP (CÙNG GIẢI PHÁP & ĐỐI TƯỢNG) — Sáng tạo: 0–3 điểm", creativity_score_range: "0–3 điểm", creativity_level: "Sáng tạo thấp".
+2. Tương tự / Có điều chỉnh (35%–69%): Tương tự giải pháp nhưng có điều chỉnh hoặc khác đối tượng → risk_code: "SIMILAR_SOLUTION", risk_level: "🟡 TƯƠNG TỰ / CÓ ĐIỀU CHỈNH — Sáng tạo: 4–6 điểm", creativity_score_range: "4–6 điểm", creativity_level: "Có cải tiến".
+3. Ý tưởng mới (< 35%): Không trùng lặp cả đối tượng lẫn giải pháp → risk_code: "NEW_IDEA", risk_level: "🟢 Ý TƯỞNG MỚI / CHƯA PHÁT HIỆN TRÙNG — Sáng tạo: 7–15 điểm", chọn creativity_score_range phù hợp ("7–9 điểm", "10–12 điểm" hoặc "13–15 điểm").
 
 YÊU CẦU TRẢ VỀ:
 Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown code block hay text thừa) theo đúng cấu trúc:
 {
   "max_similarity_pct": 45.0,
-  "risk_level": "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)",
-  "risk_code": "EXPANDED_SOLUTION",
-  "reward_policy": "Viết kết luận tổng quan ngắn gọn, tính mức thưởng 50% cụ thể nếu đề tài gốc có tiền thưởng.",
+  "risk_level": "🟡 TƯƠNG TỰ / CÓ ĐIỀU CHỈNH — Sáng tạo: 4–6 điểm",
+  "risk_code": "SIMILAR_SOLUTION",
+  "creativity_score_range": "4–6 điểm",
+  "creativity_level": "Có cải tiến",
+  "reward_policy": "Viết kết luận ngắn gọn so sánh đối tượng tác động & mô tả giải pháp, và hướng dẫn điều chỉnh điểm Tiêu chí 8 (Sáng tạo) theo thang 0–15 điểm (không nhắc tới quy chế thưởng cũ).",
   "matched_analysis": [
      {
         "ma_kaizen": "Mã Kaizen",
         "similarity_pct": 45.0,
-        "reasoning": "Viết 1-2 câu nhận xét ngắn gọn điểm giống và khác về kỹ thuật."
+        "reasoning": "So sánh rõ (a) Đối tượng tác động và (b) Mô tả giải pháp giống/khác nhau thế nào trong 1-2 câu."
      }
   ]
 }`;
@@ -722,6 +734,8 @@ Hãy trả về DUY NHẤT một chuỗi JSON hợp lệ (không kèm Markdown c
             max_similarity_pct: parsedResult.max_similarity_pct || vectorResult.max_similarity_pct,
             risk_level: parsedResult.risk_level || vectorResult.risk_level,
             risk_code: parsedResult.risk_code || vectorResult.risk_code,
+            creativity_score_range: parsedResult.creativity_score_range || vectorResult.creativity_score_range,
+            creativity_level: parsedResult.creativity_level || vectorResult.creativity_level,
             scope: vectorResult.scope,
             searched_count: vectorResult.searched_count,
             input_hashtags: vectorResult.input_hashtags || [],
@@ -925,15 +939,7 @@ function evaluateClientSide(inputStr, topK = 5, scope = "eligible") {
     const topMatch = matches[0];
 
     let risk_level, risk_code, reward_policy, recommendation;
-
-    let orig_reward_str = "";
-    if (topMatch && topMatch.tien_thuong_vnd) {
-        const rwFmt = formatVND(topMatch.tien_thuong_vnd);
-        const rw50Fmt = formatVND(topMatch.tien_thuong_vnd * 0.5);
-        if (rwFmt) {
-            orig_reward_str = ` (Thưởng gốc: ${rwFmt} ➔ Gợi ý thưởng mở rộng 50%: ${rw50Fmt || '50%'})`;
-        }
-    }
+    let creativity_score_range, creativity_level, creativity_desc;
 
     const relatedCount = matches.filter(m => m.overall_similarity_pct > 3.0).length;
     const scopeLabel = scopeKey === "all"
@@ -945,25 +951,37 @@ function evaluateClientSide(inputStr, topK = 5, scope = "eligible") {
     const countNotice = `🔍 Tìm thấy ${relatedCount} đề tài cải tiến có nội dung/hashtag liên quan (${scopeLabel})${tagNotice}.`;
 
     if (maxScore >= 70) {
-        risk_level = "🔴 TRÙNG LẮP HOÀN TOÀN";
+        risk_level = "🔴 TRÙNG LẮP (CÙNG GIẢI PHÁP & ĐỐI TƯỢNG) — Sáng tạo: 0–3 điểm";
         risk_code = "HIGH_DUPLICATE";
-        reward_policy = `${countNotice}\n\n⛔ KHÔNG ĐỦ ĐIỀU KIỆN KHEN THƯỞNG (Mức thưởng: 0 VNĐ): Đề tài trùng lặp hoàn toàn (tương đồng ${maxScore}%) với Kaizen gốc [${topMatch.ma_kaizen}].`;
-        recommendation = `Ý tưởng trùng lặp hoàn toàn với Kaizen mã [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}). Ban Cải Tiến bác bỏ hoặc ghi nhận duy trì.`;
+        creativity_score_range = "0–3 điểm";
+        creativity_level = "Sáng tạo thấp";
+        creativity_desc = "Ý tưởng phổ biến, đã có cách làm tương tự; chủ yếu thực hiện hoặc thay đổi rất ít cách làm hiện tại.";
+        reward_policy = `${countNotice}\n\n⚠️ PHÁT HIỆN TRÙNG LẮP CAO (${maxScore}%) VỚI [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}).\n• Quy định đánh giá 8 tiêu chí [Mới 2026] (17.000 VNĐ/điểm): Không bác bỏ máy móc — hãy đối chiếu xem có CÙNG mô tả giải pháp VÀ CÙNG đối tượng tác động hay không.\n• Nếu trùng lặp: Chấm 7 tiêu chí còn lại theo hiệu quả thực tế và điều chỉnh Tiêu chí 8 (Sáng tạo) về mức ${creativity_score_range} – ${creativity_level}: ${creativity_desc}`;
+        recommendation = `Đối chiếu cả đối tượng tác động và mô tả giải pháp với [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}). Nếu trùng lặp, điều chỉnh Tiêu chí 8 (Sáng tạo) xuống mức ${creativity_score_range} (${creativity_level}).`;
     } else if (maxScore >= 35) {
-        risk_level = "🟡 GIẢI PHÁP MỞ RỘNG / TƯƠNG TỰ (THƯỞNG 50%)";
-        risk_code = "EXPANDED_SOLUTION";
-        reward_policy = `${countNotice}\n\n⚠️ ĐỦ ĐIỀU KIỆN TÍNH THƯỞNG MỞ RỘNG (THƯỞNG 50%): Đề tài có giải pháp tương tự/nhân rộng từ Kaizen gốc [${topMatch.ma_kaizen}]. Mức khen thưởng = 50% mức thưởng gốc${orig_reward_str}.`;
-        recommendation = `Đề tài có giải pháp tương tự đề tài gốc [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}). Ban Cải Tiến xét duyệt khen thưởng ở mức 50% so với giải pháp gốc.`;
+        risk_level = "🟡 TƯƠNG TỰ / CÓ ĐIỀU CHỈNH — Sáng tạo: 4–6 điểm";
+        risk_code = "SIMILAR_SOLUTION";
+        creativity_score_range = "4–6 điểm";
+        creativity_level = "Có cải tiến";
+        creativity_desc = "Có điều chỉnh hoặc kết hợp cách làm hiện có để giải quyết vấn đề cụ thể.";
+        reward_policy = `${countNotice}\n\nℹ️ PHÁT HIỆN ĐỀ TÀI TƯƠNG TỰ (${maxScore}%) VỚI [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}).\n• Quy định đánh giá 8 tiêu chí [Mới 2026] (17.000 VNĐ/điểm): Một cải tiến chỉ coi là trùng lặp khi CÙNG mô tả giải pháp và CÙNG đối tượng tác động.\n• Gợi ý Tiêu chí 8 (Sáng tạo): ${creativity_score_range} – ${creativity_level} (${creativity_desc}) nếu có điều chỉnh/áp dụng cho đối tượng khác; hoặc hạ về 0–3 điểm (Sáng tạo thấp) nếu gần như không thay đổi.`;
+        recommendation = `So sánh đối tượng tác động và mô tả giải pháp với [${topMatch.ma_kaizen}] (${topMatch.ten_y_tuong}). Gợi ý chấm Tiêu chí 8 (Sáng tạo) ở mức ${creativity_score_range} (${creativity_level}); các tiêu chí khác chấm theo thực tế.`;
     } else {
-        risk_level = "🟢 Ý TƯỞNG MỚI ĐỘC LẬP (THƯỞNG 100%)";
+        risk_level = "🟢 Ý TƯỞNG MỚI / CHƯA PHÁT HIỆN TRÙNG — Sáng tạo: 7–15 điểm";
         risk_code = "NEW_IDEA";
-        reward_policy = `${countNotice}\n\n✅ ĐỦ ĐIỀU KIỆN KHEN THƯỞNG 100%: Ý tưởng cải tiến mới độc lập, chưa từng có giải pháp tương tự trong CSDL công ty. Đủ điều kiện hưởng 100% mức thưởng tối đa.`;
-        recommendation = "Ý tưởng chưa ghi nhận trùng lặp hoặc tương tự trong CSDL công ty. Đủ điều kiện đánh giá khen thưởng mức tối đa (100%).";
+        creativity_score_range = "7–15 điểm";
+        creativity_level = "Sáng tạo rõ rệt / Cao / Nổi bật";
+        creativity_desc = "7–9: Sáng tạo rõ rệt (cách tiếp cận mới, khác đáng kể) | 10–12: Sáng tạo cao (giải pháp mới với đơn vị) | 13–15: Sáng tạo nổi bật (đột phá, chuẩn hóa & nhân rộng).";
+        reward_policy = `${countNotice}\n\n✅ CHƯA PHÁT HIỆN TRÙNG LẮP (cùng giải pháp & cùng đối tượng tác động) trong CSDL.\n• Gợi ý Tiêu chí 8 (Sáng tạo) theo bảng 8 tiêu chí [Mới 2026]: ${creativity_score_range} tùy mức độ đổi mới:\n  - 7–9 điểm (Sáng tạo rõ rệt): Có cách tiếp cận mới, khác đáng kể so với cách làm trước đây.\n  - 10–12 điểm (Sáng tạo cao): Giải pháp mới đối với đơn vị, giải quyết hiệu quả vấn đề mà cách làm cũ chưa giải quyết tốt.\n  - 13–15 điểm (Sáng tạo nổi bật): Giải pháp rất khác biệt hoặc có tính đột phá, có khả năng trở thành phương pháp chuẩn và nhân rộng.`;
+        recommendation = "Chưa ghi nhận cải tiến trùng lặp cả đối tượng lẫn giải pháp trong CSDL. Đủ cơ sở chấm Tiêu chí 8 (Sáng tạo) trong khung 7–15 điểm tùy tính mới và khả năng nhân rộng.";
     }
 
     return {
         risk_level,
         risk_code,
+        creativity_score_range,
+        creativity_level,
+        creativity_desc,
         max_similarity_pct: maxScore,
         related_count: relatedCount,
         scope: scopeKey,
@@ -1017,11 +1035,14 @@ function renderEvaluationResult(data, contentText) {
                 ? `<span class="scope-chip scope-all"><i class="fa-solid fa-globe"></i> Toàn bộ ${data.searched_count} ý tưởng</span>`
                 : `<span class="scope-chip"><i class="fa-solid fa-award"></i> ${data.searched_count} đề tài xét thưởng</span>`)
             : '';
-        if (inputTags.length > 0 || speedHtml || scopeHtml) {
+        const creativityHtml = data.creativity_score_range
+            ? `<span class="creativity-chip"><i class="fa-solid fa-wand-magic-sparkles"></i> Tiêu chí 8 – Sáng tạo: ${escapeHtml(data.creativity_score_range)}${data.creativity_level ? ` (${escapeHtml(data.creativity_level)})` : ''}</span>`
+            : '';
+        if (inputTags.length > 0 || speedHtml || scopeHtml || creativityHtml) {
             const tagsHtml = inputTags.length > 0
                 ? `<span class="input-tags-label"><i class="fa-solid fa-hashtag"></i> Tag nhận diện:</span> ${renderHashtagPillsHTML(inputTags, [], false, 8)}`
                 : '';
-            inputTagsBar.innerHTML = `${speedHtml} ${scopeHtml} ${tagsHtml}`;
+            inputTagsBar.innerHTML = `${speedHtml} ${scopeHtml} ${creativityHtml} ${tagsHtml}`;
             inputTagsBar.classList.remove("hidden");
         } else {
             inputTagsBar.classList.add("hidden");
